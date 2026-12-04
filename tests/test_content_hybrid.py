@@ -152,7 +152,9 @@ class TestHybridRecommender:
         assert model.fit(HYBRID_TRAIN) is model
 
     def test_default_weights_value(self):
-        assert DEFAULT_HYBRID_WEIGHTS == {"item_cf": 0.4, "svd": 0.4, "content": 0.2}
+        # веса подобраны grid-поиском (rec.tuning) на ml-latest-small, k=10:
+        # P@10 0.0759 / R@10 0.0753 против item_cf 0.0568 / 0.0651
+        assert DEFAULT_HYBRID_WEIGHTS == {"item_cf": 0.3, "svd": 0.7, "content": 0.0}
 
     def test_merge_is_weighted_sum_of_minmax_scores(self):
         # min-max: A → [1.0, .75, .5, .25, 0]; B → [0.1, 0.0, 1.0, 0.9, 0.8]

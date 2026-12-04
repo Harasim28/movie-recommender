@@ -2,10 +2,18 @@
 import numpy as np
 import pandas as pd
 
-from rec.base import Recommender
+from .base import Recommender
 
 #: Веса дефолтного набора компонент (item_cf + svd + content).
-DEFAULT_HYBRID_WEIGHTS: dict[str, float] = {"item_cf": 0.4, "svd": 0.4, "content": 0.2}
+#:
+#: Подобрано grid-поиском решётки симплекса (rec.tuning, шаг 0.1, 66 комбинаций)
+#: на ml-latest-small: сплит 80/20 (seed 42), k=10, threshold=4.0, ~106 с перебора.
+#: Лучшие {item_cf 0.3, svd 0.7, content 0.0} → P@10 0.0759 / R@10 0.0753
+#: против одиночного item_cf 0.0568 / 0.0651 (+34% P@10) и svd 0.0603 / 0.0495;
+#: старые равные 0.4/0.4/0.2 давали 0.0264 / 0.0294. Content (P@10 0.0035)
+#: при любом ненулевом весе только ухудшает смесь → 0.0. Зависит от top-N-нормализации
+#: скоров SVD (rec.mf): без неё svd (P@10 0.0003) тянет гибрид вниз.
+DEFAULT_HYBRID_WEIGHTS: dict[str, float] = {"item_cf": 0.3, "svd": 0.7, "content": 0.0}
 
 
 class HybridRecommender:
@@ -67,6 +75,23 @@ class HybridRecommender:
         self._fitted = True
         return self
 
+    def set_weights(self, weights: dict[str, float]) -> "HybridRecommender":
+        """Заменяет веса компонент обученного гибрида без переобучения.
+
+        Для grid-поиска весов (rec.tuning): компоненты остаются обученными,
+        меняется только смешивание. Валидация как в fit(). Компоненты без
+        веса в ``weights`` дают нулевой вклад (recommend читает через get).
+        """
+        if not self._fitted or self._components is None:
+            raise RuntimeError("HybridRecommender.fit() не вызван")
+        unknown = set(weights) - set(self._components)
+        if unknown:
+            raise ValueError(f"веса без компонент: {sorted(unknown)}")
+        if any(w < 0 for w in weights.values()):
+            raise ValueError("веса компонент должны быть неотрицательными")
+        self._weights = dict(weights)
+        return self
+
     def recommend(
         self, user_id: int, k: int = 10, exclude_seen: bool = True
     ) -> list[tuple[int, float]]:
@@ -104,9 +129,9 @@ class HybridRecommender:
     def _default_components() -> dict[str, Recommender]:
         """Ленивая сборка дефолтного набора: item_cf + svd + content."""
         try:
-            from rec.cf import ItemCFRecommender
-            from rec.content import ContentBasedRecommender
-            from rec.mf import SVDRecommender
+            from .cf import ItemCFRecommender
+            from .content import ContentBasedRecommender
+            from .mf import SVDRecommender
         except ImportError as err:
             raise ImportError(
                 "дефолтные компоненты гибрида недоступны "

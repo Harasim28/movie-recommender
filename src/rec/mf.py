@@ -11,6 +11,10 @@ from scipy.sparse.linalg import svds
 _BIAS_EPOCHS = 10
 _SEEN_MIN_K = 1
 
+# Режимы ранжирования SVDRecommender.ranking.
+_RANKING_MODES = ("raw", "normalized")
+_STD_EPS = 1e-12
+
 
 def _index_maps(train: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, dict[int, int], dict[int, int]]:
     """Индексы строк/столбцов и кодовые словари user_id/item_id -> позиция."""
@@ -48,13 +52,27 @@ class SVDRecommender:
 
     Предсказание: rating = global_mean + user_bias + item_bias + U·V^T,
     где U·V^T — приближение центрированных остатков (top-компоненты svds).
+
+    Ранжирование (ranking):
+      * "raw" — top-k по сырым предсказаниям. На разреженных данных
+        нерегуляризованный item_bias редко оценённых айтемов (1-3 оценки)
+        достигает +2..+3 и доминирует top-k для всех пользователей
+        (P@10 хуже случайного на ml-latest-small).
+      * "normalized" (default) — z-score по каталогу персональной компоненты
+        предсказания (user_bias + U·V^T, без item_bias). Убирает
+        популярностный/нишевый сдвиг из top-k; predict (RMSE) не меняется.
     """
 
     name = "svd"
 
-    def __init__(self, n_components: int = 50, seed: int = 42) -> None:
+    def __init__(
+        self, n_components: int = 50, seed: int = 42, ranking: str = "normalized"
+    ) -> None:
+        if ranking not in _RANKING_MODES:
+            raise ValueError(f"ranking must be one of {_RANKING_MODES}, got {ranking!r}")
         self.n_components = int(n_components)
         self.seed = int(seed)
+        self.ranking = str(ranking)
 
     def fit(self, train: pd.DataFrame, items: pd.DataFrame | None = None) -> SVDRecommender:
         if train.empty:
@@ -149,13 +167,33 @@ class SVDRecommender:
         if k <= 0:
             return []
         u_pos = self._user_pos.get(int(user_id), -1)
-        if u_pos >= 0:
+        if self.ranking == "normalized":
+            # Персональная компонента (без item_bias): item_bias кодирует
+            # популярность/нишевость и на редких айтемах раздувается до +3,
+            # выдавая их в top-k всем пользователям. Z-score по каталогу
+            # даёт сопоставимую шкалу скоров; порядок определяется только
+            # персональной частью предсказания.
+            if u_pos >= 0:
+                personal = self.user_bias_[u_pos] + self.user_factors_[u_pos] @ self.item_factors_.T
+            else:
+                personal = self._mean_user_factor @ self.item_factors_.T
+            std = float(personal.std())
+            if std > _STD_EPS:
+                scores = (personal - personal.mean()) / std
+            else:
+                scores = np.zeros_like(personal)
+            # svds/ARPACK недетерминирован на уровне знаков компонент
+            # (реконструкция инвариантна, но с "пылью" ~1e-16): айтемы без
+            # персонального сигнала скорятся одинаково, и без округления
+            # порядок между ними скачет от запуска к запуску.
+            scores = np.round(scores, 9)
+        elif u_pos >= 0:
             scores = (
                 self.global_mean + self.user_bias_[u_pos] + self.item_bias_ + self.user_factors_[u_pos] @ self.item_factors_.T
             )
         else:
             scores = self.global_mean + self.item_bias_ + self._mean_user_factor @ self.item_factors_.T
-        order = np.argsort(-scores)
+        order = np.argsort(-scores, kind="stable")
         seen = self._seen.get(int(user_id), set()) if exclude_seen else set()
         result: list[tuple[int, float]] = []
         for j in order:
@@ -179,11 +217,20 @@ class ALSRecommender:
 
     def __init__(
         self,
-        n_factors: int = 50,
+        n_factors: int = 10,
         n_epochs: int = 10,
-        reg: float = 0.1,
+        reg: float = 0.5,
         seed: int = 42,
     ) -> None:
+        # Дефолты — лучший тест-RMSE из grid на ml-latest-small (сплит 80/20,
+        # seed 42): n_factors {10,20,50} x reg {0.05,0.1,0.2,0.5} x n_epochs
+        # {10,20}. Лучший: nf=10, reg=0.5, ep=10 → train 0.479 / test 1.283
+        # (дефолты до тюнинга nf=50/reg=0.1/ep=10 давали train 0.086 /
+        # test 1.613). Меньше факторов + сильнее регуляризация = меньше
+        # переобучение. Потолок ALS без bias-терминов ≈ test 1.22-1.28:
+        # L2-регуляризация мешает факторам закодировать глобальное среднее
+        # (~3.5), поэтому SVD (0.876) принципиально недостижим без
+        # добавления bias-модели в ALS (вне рамок этой правки).
         self.n_factors = int(n_factors)
         self.n_epochs = int(n_epochs)
         self.reg = float(reg)

@@ -1,7 +1,7 @@
 """Публичный API пакета rec: контракт моделей, данные, метрики."""
-from rec.base import Recommender
-from rec.data import COLS, load_items, load_ratings, train_test_split_ratings
-from rec.metrics import (
+from .base import Recommender
+from .data import COLS, load_items, load_ratings, train_test_split_ratings
+from .metrics import (
     mae,
     precision_at_k,
     ranking_eval,

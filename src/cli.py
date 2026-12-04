@@ -16,14 +16,14 @@ _SRC_DIR = Path(__file__).resolve().parent
 if str(_SRC_DIR) not in sys.path:
     sys.path.insert(0, str(_SRC_DIR))
 
-MODEL_NAMES = ("item_cf", "svd", "content", "hybrid")
+MODEL_NAMES = ("item_cf", "svd", "content", "hybrid", "popularity", "random")
 DEFAULT_DATA_DIR = "data/ml-latest-small"
 DEFAULT_DB_PATH = "data/movie_rec.db"
 DEFAULT_K = 10
 
 
 def build_model(name: str, train, items):
-    """Собирает и обучает модель по имени (item_cf/svd/content/hybrid)."""
+    """Собирает и обучает модель по имени (см. MODEL_NAMES)."""
     if name == "hybrid":
         from rec.factory import build_default
 
@@ -40,6 +40,14 @@ def build_model(name: str, train, items):
         from rec.content import ContentBasedRecommender
 
         model = ContentBasedRecommender()
+    elif name == "popularity":
+        from rec.baselines import PopularityRecommender
+
+        model = PopularityRecommender()
+    elif name == "random":
+        from rec.baselines import RandomRecommender
+
+        model = RandomRecommender()
     else:
         raise ValueError(f"unknown model: {name!r} (expected one of {MODEL_NAMES})")
     return model.fit(train, items)
