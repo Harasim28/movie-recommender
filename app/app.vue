@@ -1,0 +1,65 @@
+<script setup lang="ts">
+useHead({
+  meta: [
+    { name: 'viewport', content: 'width=device-width, initial-scale=1' }
+  ],
+  link: [
+    { rel: 'icon', href: '/favicon.ico' }
+  ],
+  htmlAttrs: {
+    lang: 'ru',
+    class: 'dark'
+  }
+})
+
+const title = 'КиноВектор — подбор фильмов и сериалов'
+const description = 'Подборка фильмов и сериалов по вашим предпочтениям. Анализ идёт прямо в браузере, без серверов и аккаунтов.'
+
+useSeoMeta({
+  title,
+  description,
+  ogTitle: title,
+  ogDescription: description
+})
+</script>
+
+<template>
+  <UApp>
+    <UHeader>
+      <template #left>
+        <NuxtLink
+          to="/"
+          class="focus-visible:outline-3 outline-primary/25 rounded-md p-1 -ms-1 flex items-center gap-2 font-bold text-lg"
+        >
+          <UIcon
+            name="i-lucide-film"
+            class="size-6 text-primary"
+          />
+          КиноВектор
+        </NuxtLink>
+      </template>
+
+      <template #right>
+        <UButton
+          to="#prefs"
+          label="Подобрать"
+          color="primary"
+          variant="solid"
+          size="sm"
+        />
+      </template>
+    </UHeader>
+
+    <UMain>
+      <NuxtPage />
+    </UMain>
+
+    <USeparator icon="i-lucide-clapperboard" />
+
+    <UFooter>
+      <p class="text-sm text-muted">
+        КиноВектор — демо-шаблон на Nuxt + Nuxt UI v4. Анализ предпочтений выполняется на стороне браузера. © {{ new Date().getFullYear() }}
+      </p>
+    </UFooter>
+  </UApp>
+</template>
