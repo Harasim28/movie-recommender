@@ -1,12 +1,19 @@
+import kpMapRaw from '~~/app/data/kp-map.json'
 import linksMap from '~~/app/data/links-map.json'
-import { poiskkinoByImdb } from '~~/server/utils/poiskkino'
+import { fallbackCard, kinopoiskFilm } from '~~/server/utils/kinopoisk'
 
-// Карточка фильма «по API»: MovieLens item_id → IMDb id → ПоискКино (русские данные).
-// Без ключа ПоискКино отдаём то, что есть в MovieLens: название, год, жанры, рейтинг.
+// Карточка фильма «по API»: MovieLens item_id → IMDb id → kinopoisk id (Wikidata) →
+// Kinopoisk API Unofficial (русское название, описание, постер). Если ключа нет или
+// фильма нет в Кинопоиске — отдаём фолбэк: русское название из Wikidata + данные MovieLens.
 
 interface LinkEntry {
   i?: string | null
   t?: number | null
+}
+
+interface KpEntry {
+  kp?: number
+  ru?: string
 }
 
 interface BackendItem {
@@ -19,44 +26,38 @@ interface BackendItem {
 }
 
 const links = linksMap as Record<string, LinkEntry>
+const kpIds = kpMapRaw as Record<string, KpEntry>
 
 export default defineEventHandler(async (event) => {
-  const idParam = getRouterParam(event, 'id') ?? ''
-  const itemId = Number.parseInt(idParam, 10)
+  const itemId = Number.parseInt(getRouterParam(event, 'id') ?? '', 10)
   if (!Number.isFinite(itemId) || itemId <= 0) {
     throw createError({ statusCode: 400, statusMessage: 'некорректный id' })
   }
 
-  const link = links[String(itemId)]
-  if (link?.i) {
-    const card = await poiskkinoByImdb(link.i, itemId)
-    if (card) return { ok: true, source: 'poiskkino', card }
+  const imdb = links[String(itemId)]?.i ?? null
+  const kpEntry = imdb ? kpIds[imdb] : undefined
+  const kpId = kpEntry?.kp ?? null
+
+  if (kpId) {
+    const card = await kinopoiskFilm(kpId, itemId)
+    if (card) return { ok: true, source: 'kinopoisk', card }
   }
 
   const apiBase = String(useRuntimeConfig(event).movieApi).replace(/\/+$/, '')
-  const fallback = await $fetch<BackendItem>(`${apiBase}/items/${itemId}`).catch(() => null)
-  if (!fallback) {
+  const ml = await $fetch<BackendItem>(`${apiBase}/items/${itemId}`).catch(() => null)
+  if (!ml) {
     return { ok: false, source: 'none', card: null }
   }
 
-  const rawTitle = (fallback.title ?? '').replace(/\s*\(\d{4}\)\s*$/, '')
   return {
     ok: true,
-    source: 'movielens',
-    card: {
-      itemId,
-      kpId: null,
-      title: rawTitle,
-      originalTitle: rawTitle,
-      year: fallback.year ?? null,
-      overview: '',
-      posterUrl: null,
-      // MovieLens хранит 0.5–5, на витрине КиноПоиска — 10-балльная шкала.
-      rating: typeof fallback.rating === 'number' ? Math.round(fallback.rating * 2 * 10) / 10 : null,
-      ratingCount: fallback.rating_count ?? null,
-      genres: (fallback.genres ?? '').split('|').filter(Boolean),
-      runtime: null,
-      countries: []
-    }
+    source: 'fallback',
+    card: fallbackCard(itemId, kpId, kpEntry?.ru ?? null, {
+      title: ml.title ?? '',
+      year: ml.year ?? null,
+      genres: (ml.genres ?? '').split('|').filter(Boolean),
+      // MovieLens хранит 0.5–5, на витрине — 10-балльная шкала.
+      rating: typeof ml.rating === 'number' ? Math.round(ml.rating * 2 * 10) / 10 : null
+    })
   }
 })
