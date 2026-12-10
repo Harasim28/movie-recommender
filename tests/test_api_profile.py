@@ -84,3 +84,14 @@ class TestRecommendByProfile:
     def test_k_bounds(self, client):
         assert client.post("/recommend/by-profile", json={"liked_item_ids": [1], "k": 0}).status_code == 422
         assert client.post("/recommend/by-profile", json={"liked_item_ids": [1], "k": 51}).status_code == 422
+
+
+class TestCandidateFilter:
+    def test_candidates_limit_output(self, client):
+        body = _items(client.post("/recommend/by-profile", json={"liked_item_ids": [1], "k": 5, "candidate_item_ids": [3, 5]}))
+        assert [item["item_id"] for item in body] <= [3, 5]
+        assert len(body) == 2
+
+    def test_unknown_candidates_give_400(self, client):
+        response = client.post("/recommend/by-profile", json={"liked_item_ids": [1], "candidate_item_ids": [999_999]})
+        assert response.status_code == 400

@@ -125,7 +125,11 @@ class ContentBasedRecommender:
         return self
 
     def similar_items(
-        self, item_ids: list[int], k: int = 10, exclude_item_ids: list[int] | None = None
+        self,
+        item_ids: list[int],
+        k: int = 10,
+        exclude_item_ids: list[int] | None = None,
+        allowed_item_ids: list[int] | None = None,
     ) -> list[tuple[int, float]]:
         """Топ-k фильмов, близких к заданным (профиль вкусов без пользователя).
 
@@ -148,6 +152,9 @@ class ContentBasedRecommender:
 
         skip = np.array(sorted({*known, *(int(i) for i in (exclude_item_ids or []))}), dtype=np.int64)
         candidates = np.flatnonzero(~np.isin(self._item_ids, skip))
+        if allowed_item_ids:
+            allowed = np.asarray(sorted({int(i) for i in allowed_item_ids}), dtype=np.int64)
+            candidates = candidates[np.isin(self._item_ids[candidates], allowed)]
         if candidates.size == 0:
             return []
         order = candidates[np.lexsort((self._item_ids[candidates], -scores[candidates]))]

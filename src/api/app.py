@@ -12,7 +12,7 @@ import os
 import sqlite3
 import time
 from contextlib import closing
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, FastAPI, Header, HTTPException, Query, Request
 from pydantic import BaseModel, Field
@@ -31,6 +31,8 @@ class ProfileIn(BaseModel):
     liked_item_ids: list[int] = Field(..., min_length=1, max_length=20)
     k: int = Field(9, ge=1, le=50)
     exclude_item_ids: list[int] = Field(default_factory=list)
+    # Ограничить выдачу своим каталогом (фронт передаёт сопоставленные id).
+    candidate_item_ids: list[int] = Field(default_factory=list)
 
 
 class ProfileItemOut(BaseModel):
@@ -168,13 +170,49 @@ def _popularity(request: Request) -> dict[int, int]:
     return popularity
 
 
-def _search_items(db_path: str, query: str, limit: int) -> list[dict[str, Any]]:
+def _search_items(
+    db_path: str,
+    query: str,
+    limit: int,
+    genre: str | None = None,
+    year_from: int | None = None,
+    year_to: int | None = None,
+    min_rating: float | None = None,
+    order: str = "item_id",
+) -> list[dict[str, Any]]:
+    """Поиск по каталогу фильмов с фильтрами (используется и чат-ботом).
+
+    `order`: `item_id` (стабильно) или `popularity` (по числу оценок) —
+    для «что посмотреть популярное про X» популярность важнее алфавита.
+    """
     pattern = f"%{_escape_like(query)}%"
+    where = ["title LIKE ? ESCAPE '\\'"]
+    params: list[Any] = [pattern]
+    if genre:
+        where.append("genres LIKE ? ESCAPE '\\'")
+        params.append(f"%{_escape_like(genre)}%")
+    if year_from is not None:
+        where.append("year >= ?")
+        params.append(int(year_from))
+    if year_to is not None:
+        where.append("year <= ?")
+        params.append(int(year_to))
+    if min_rating is not None:
+        where.append(
+            "COALESCE((SELECT AVG(r.rating) FROM ratings r WHERE r.item_id = items.item_id), 0) >= ?"
+        )
+        params.append(float(min_rating))
+    order_sql = (
+        "(SELECT COUNT(*) FROM ratings r WHERE r.item_id = items.item_id) DESC, item_id"
+        if order == "popularity"
+        else "item_id"
+    )
+    params.append(limit)
     with closing(_connect(db_path)) as conn:
         rows = conn.execute(
             "SELECT item_id, title, genres, year FROM items"
-            " WHERE title LIKE ? ESCAPE '\\' ORDER BY item_id LIMIT ?",
-            (pattern, limit),
+            f" WHERE {' AND '.join(where)} ORDER BY {order_sql} LIMIT ?",
+            params,
         ).fetchall()
     return [dict(row) for row in rows]
 
@@ -240,7 +278,10 @@ def recommend_by_profile(payload: ProfileIn, request: Request) -> ProfileOut:
     db_path = request.app.state.db_path
     engine = _content_engine(request)
     pairs = engine.similar_items(
-        payload.liked_item_ids, k=payload.k, exclude_item_ids=payload.exclude_item_ids
+        payload.liked_item_ids,
+        k=payload.k,
+        exclude_item_ids=payload.exclude_item_ids,
+        allowed_item_ids=payload.candidate_item_ids or None,
     )
     if not pairs:
         raise HTTPException(
@@ -279,8 +320,22 @@ def search_items(
     request: Request,
     query: str = "",
     limit: int = Query(default=20, ge=1, le=100),
+    genre: str | None = None,
+    year_from: int | None = Query(default=None, ge=1900, le=2100),
+    year_to: int | None = Query(default=None, ge=1900, le=2100),
+    min_rating: float | None = Query(default=None, ge=0, le=5),
+    order: Literal["item_id", "popularity"] = "item_id",
 ) -> ItemSearchOut:
-    items = _search_items(request.app.state.db_path, query, limit)
+    items = _search_items(
+        request.app.state.db_path,
+        query,
+        limit,
+        genre=genre,
+        year_from=year_from,
+        year_to=year_to,
+        min_rating=min_rating,
+        order=order,
+    )
     return ItemSearchOut(
         query=query,
         limit=limit,
