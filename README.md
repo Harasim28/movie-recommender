@@ -30,7 +30,31 @@ notebooks/  — исследование датасета, метрики эта
 src/rec/    — рекомендательное ядро: CF → SVD → NN → гибрид
 src/agent/  — диалоговый LLM-агент (объяснение рекомендаций)
 docs/       — постановка, этапы, отчётные материалы
+web/        — фронтенд (Nuxt 4 + Nuxt UI v4): подбор, карточки фильмов, чат-консультант
 ```text
+
+## Веб-приложение (`web/`)
+
+Витрина подбора и чат-консультант по фильмам. Бэкенд — API из этого же репозитория,
+фронт ходит в него по `NUXT_MOVIE_API` (по умолчанию `http://127.0.0.1:8000`).
+
+```bash
+# бэкенд (:8000)
+PYTHONPATH=src MOVIE_REC_DB=data/movie_rec.db .venv/bin/python -m uvicorn api.app:create_app --factory --port 8000
+
+# фронт (:3000)
+cd web && npm install && npm run dev
+```
+
+Ключи фронта (`.env`, в git не попадают):
+
+- `OLLAMA_API_KEY` — облачный доступ к модели чата (`deepseek-v4.1-flash:cloud`);
+- `TMDB_API_KEY` — карточки фильмов на русском (TMDB, язык `ru-RU`), постеры идут через серверный прокси;
+- `KINOPOISK_API_KEY` — опционально, запасной источник карточек (Kinopoisk API Unofficial);
+- `CHAT_LOG=0` — отключает запись диалогов в `~/AI/logs/kinovector-chat.jsonl`.
+
+Русские названия и связка MovieLens → Кинопоиск берутся из `app/data/{links-map,kp-map}.json`,
+собранных из `links.csv` и Wikidata.
 
 ## Метрики
 
