@@ -3,6 +3,7 @@ import { MOODS, GENRES, CATALOG } from '~/data/catalog'
 import { recommend, type Prefs, type Match } from '~/utils/recommender'
 
 const STORAGE_KEY = 'kinovektor-prefs-v1'
+const route = useRoute()
 
 const DEFAULT_PREFS: Prefs = {
   genres: ['фантастика', 'триллер'],
@@ -146,6 +147,19 @@ function persist() {
 }
 
 onMounted(() => {
+  // Переход из чата: /?liked=matrix,inception — лайки подставляем до чтения localStorage.
+  const likedParam = route.query.liked
+  const requested = typeof likedParam === 'string' ? likedParam.split(',').map(id => id.trim()).filter(Boolean) : []
+  const valid = requested.filter(id => CATALOG.some(title => title.id === id))
+  if (valid.length > 0) {
+    prefs.likedIds = valid
+    fullResults.value = recommend(CATALOG, prefs, CATALOG.length)
+    visibleCount.value = PAGE_SIZE
+    submitted.value = true
+    persist()
+    return
+  }
+
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
@@ -197,6 +211,10 @@ function onReset() {
 
 <template>
   <div>
+    <div class="pt-6">
+      <SiteTabs />
+    </div>
+
     <!-- HERO -->
     <section class="relative overflow-hidden">
       <div class="absolute inset-0 -z-10 bg-[radial-gradient(80%_60%_at_50%_0%,color-mix(in_oklch,var(--ui-primary)_22%,transparent),transparent)]" />

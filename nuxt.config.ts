@@ -23,7 +23,11 @@ export default defineNuxtConfig({
 
   // Бэкенд-рекомендатель: POST /recommend/by-profile (FastAPI, ~/Study/movie-recommender).
   runtimeConfig: {
-    movieApi: process.env.NUXT_MOVIE_API || 'http://127.0.0.1:8000'
+    movieApi: process.env.NUXT_MOVIE_API || 'http://127.0.0.1:8000',
+    // Чат-консультант: Ollama Cloud (ключ только на сервере, в браузер не уходит).
+    ollamaKey: process.env.OLLAMA_API_KEY || '',
+    ollamaBase: process.env.OLLAMA_BASE_URL || 'https://ollama.com',
+    chatModel: process.env.CHAT_MODEL || 'deepseek-v4.1-flash:cloud'
   },
 
   routeRules: {
