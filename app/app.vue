@@ -57,9 +57,14 @@ useSeoMeta({
     <USeparator icon="i-lucide-clapperboard" />
 
     <UFooter>
-      <p class="text-sm text-muted">
-        КиноВектор — демо-шаблон на Nuxt + Nuxt UI v4. Анализ предпочтений выполняется на стороне браузера. © {{ new Date().getFullYear() }}
-      </p>
+      <div class="space-y-1">
+        <p class="text-sm text-muted">
+          КиноВектор — демо-шаблон на Nuxt + Nuxt UI v4. Анализ предпочтений выполняется на стороне браузера. © {{ new Date().getFullYear() }}
+        </p>
+        <p class="text-xs text-muted">
+          This product uses the TMDB API but is not endorsed or certified by TMDB. Данные Кинопоиска — через Kinopoisk API Unofficial.
+        </p>
+      </div>
     </UFooter>
   </UApp>
 </template>
