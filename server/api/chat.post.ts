@@ -1,3 +1,6 @@
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { CATALOG } from '~~/app/data/catalog'
 import type { Title } from '~~/app/data/catalog'
 
@@ -48,11 +51,13 @@ function systemPrompt(likedIds: string[]): string {
   return `Ты — КиноВектор, консультант по фильмам. Говоришь по-русски, коротко и по делу.
 
 КАК ВЕСТИ ДИАЛОГ
-1. Если информации мало — не угадывай, а задай 1-2 вопроса. Спрашивай только то, что реально режет выбор: настроение/энергия, фильм или сериал, сколько есть времени, с кем смотришь, что уже смотрел.
-2. Не спрашивай то, что уже известно из лайков пользователя или из предыдущих реплик.
-3. Если пользователь говорит «покажи что-нибудь», «не знаю» — не допрашивай: сразу предложи вариант и предложи уточнить, если не то.
-4. Вопросов максимум 2-3 за весь диалог. Как только появилось 2 содержательных признака — выдавай рекомендации.
-5. Отказы запоминай в рамках диалога: то, что пользователь отверг, больше не предлагай.
+- Вопросы — только в начале и только когда без них выбор реально не сделать. Максимум два вопроса за весь диалог, оба в первой или второй реплике.
+- Если пользователь уже назвал два и более признака (настроение, формат фильм/сериал, время, компания, что смотрел) — отвечай рекомендациями, ничего не спрашивая.
+- Если пользователь просит варианты («а ещё», «покажи», «давай», «не то») — сразу рекомендации, без вопросов.
+- Если фильмы по теме выше порога кончились и ты берёшь другие жанры — скажи это прямо («детективов выше 8.5 больше нет, вот лучшие по рейтингу вообще»), не выдавай смену жанра за продолжение темы.
+- Не повторяй вопрос, который уже задавал, и не спрашивай то, что уже сказано в лайках или предыдущих репликах.
+- «Не знаю», «просто покажи» — рекомендации сразу, а в note предложи уточнить.
+- Отказы запоминай: то, что пользователь отверг, больше не предлагай.
 
 РЕКОМЕНДАЦИИ
 - Предлагай 3 варианта, каждый с одной короткой строкой «почему тебе» — только по реальным данным каталога (жанры, настроение, год, рейтинг, описание).
@@ -111,6 +116,24 @@ const TOOLS = [
   {
     type: 'function',
     function: {
+      name: 'catalog_filter',
+      description: 'Отфильтровать каталог витрины (78 тайтлов) по рейтингу, году, жанру и настроению; исключает уже показанные',
+      parameters: {
+        type: 'object',
+        properties: {
+          min_rating: { type: 'number', description: 'минимальный рейтинг, например 8.0' },
+          year_from: { type: 'integer' },
+          genre: { type: 'string', description: 'жанр по-русски: фантастика, детектив, комедия…' },
+          mood: { type: 'string', description: 'настроение: лёгкое, мрачное, умное…' },
+          exclude_ids: { type: 'array', items: { type: 'string' }, description: 'id, которые уже показывали' },
+          k: { type: 'integer' }
+        }
+      }
+    }
+  },
+  {
+    type: 'function',
+    function: {
       name: 'item',
       description: 'Карточка фильма из библиотеки по item_id',
       parameters: {
@@ -160,6 +183,24 @@ async function runTool(name: string, args: Record<string, unknown>, apiBase: str
     })
   }
 
+  if (name === 'catalog_filter') {
+    const exclude = new Set(Array.isArray(args.exclude_ids) ? args.exclude_ids.map(String) : [])
+    const minRating = num(args.min_rating, 0)
+    const yearFrom = num(args.year_from, 0)
+    const genre = str(args.genre).toLowerCase()
+    const mood = str(args.mood).toLowerCase()
+    const picked = CATALOG
+      .filter(item => !exclude.has(item.id))
+      .filter(item => item.rating >= minRating)
+      .filter(item => yearFrom <= 0 || item.year >= yearFrom)
+      .filter(item => !genre || item.genres.some(g => g.toLowerCase().includes(genre)))
+      .filter(item => !mood || item.moods.some(m => m.toLowerCase().includes(mood)))
+      .sort((a, b) => b.rating - a.rating || b.year - a.year)
+      .slice(0, Math.min(num(args.k, 8), 12))
+      .map(item => ({ id: item.id, title: item.title, year: item.year, rating: item.rating, genres: item.genres, moods: item.moods }))
+    return { items: picked, count: picked.length, max_rating_shown: Math.max(0, ...picked.map(item => item.rating)) }
+  }
+
   if (name === 'item') {
     return await $fetch<BackendItem>(`${apiBase}/items/${num(args.item_id, 0)}`).catch(() => ({ error: 'не найдено' }))
   }
@@ -179,8 +220,23 @@ function extractJson(raw: string): Record<string, unknown> | null {
   }
 }
 
+// Транскрипты диалогов для разбора качества: CHAT_LOG=0 выключает.
+function logTurn(entry: Record<string, unknown>) {
+  try {
+    const dir = join(homedir(), 'AI', 'logs')
+    mkdirSync(dir, { recursive: true })
+    appendFileSync(join(dir, 'kinovector-chat.jsonl'), `${JSON.stringify({ ts: new Date().toISOString(), ...entry })}\n`, 'utf-8')
+  } catch {
+    // лог не должен ломать чат
+  }
+}
+
 export default defineEventHandler(async (event) => {
-  const body = await readBody<{ message?: string, history?: { role: 'user' | 'assistant', content: string }[], likedIds?: string[] }>(event)
+  const body = await readBody<{
+    message?: string
+    history?: { role: 'user' | 'assistant', content: string, recs?: string[] }[]
+    likedIds?: string[]
+  }>(event)
   const message = typeof body?.message === 'string' ? body.message.trim() : ''
   if (!message) {
     throw createError({ statusCode: 400, statusMessage: 'пустое сообщение' })
@@ -199,10 +255,21 @@ export default defineEventHandler(async (event) => {
   const history = Array.isArray(body?.history) ? body.history.slice(-HISTORY_LIMIT) : []
   const likedIds = Array.isArray(body?.likedIds) ? body.likedIds.filter(id => typeof id === 'string') : []
 
+  const startedAt = Date.now()
   const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt(likedIds) }]
   for (const turn of history) {
     if ((turn.role === 'user' || turn.role === 'assistant') && typeof turn.content === 'string') {
-      messages.push({ role: turn.role, content: turn.content.slice(0, 2000) })
+      // Без этой строки модель не знает, что уже показывала, и повторяется.
+      const shown = Array.isArray(turn.recs)
+        ? turn.recs
+            .map((id) => {
+              const item = CATALOG.find(title => title.id === id)
+              return item ? `${id} (${item.title}, ★${item.rating})` : null
+            })
+            .filter((entry): entry is string => entry !== null)
+        : []
+      const suffix = shown.length > 0 ? `\n[показано карточками: ${shown.join('; ')}]` : ''
+      messages.push({ role: turn.role, content: `${turn.content.slice(0, 2000)}${suffix}` })
     }
   }
   messages.push({ role: 'user', content: message.slice(0, 2000) })
@@ -243,6 +310,16 @@ export default defineEventHandler(async (event) => {
       raw = reply.content ?? ''
       break
     }
+    logTurn({
+      kind: 'turn',
+      model,
+      message,
+      historyTurns: history.length,
+      likedIds,
+      toolCalls: messages.filter(item => item.role === 'tool').length,
+      latencyMs: Date.now() - startedAt,
+      raw: raw.slice(0, 4000)
+    })
 
     const parsed = extractJson(raw)
     if (!parsed) {

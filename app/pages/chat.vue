@@ -31,9 +31,8 @@ function toMatch(rec: { id: string, why: string }): Match | null {
   const item = byId.get(rec.id)
   if (!item) return null
   // Процент — иллюстративный: чат не считает score, важна причина.
-  let hash = 0
-  for (const char of rec.id) hash = (hash * 31 + char.charCodeAt(0)) % 9
-  return { item, percent: 88 + hash, reasons: rec.why ? [{ label: rec.why }] : [] }
+  // percent в чате не показывается (hideScore), поэтому любое значение; важна причина.
+  return { item, percent: 0, reasons: rec.why ? [{ label: rec.why }] : [] }
 }
 
 const welcome: Bubble = {
@@ -45,7 +44,7 @@ const welcome: Bubble = {
 const bubbles = ref<Bubble[]>([welcome])
 const draft = ref('')
 const pending = ref(false)
-const sentHistory = ref<{ role: 'user' | 'assistant', content: string }[]>([])
+const sentHistory = ref<{ role: 'user' | 'assistant', content: string, recs?: string[] }[]>([])
 
 const canSend = computed(() => !pending.value && draft.value.trim().length > 0)
 
@@ -81,7 +80,11 @@ async function send(message?: string) {
       recs: recs.length > 0 ? recs : undefined,
       note: reply.note || undefined
     })
-    sentHistory.value.push({ role: 'assistant', content: reply.text || '' })
+    sentHistory.value.push({
+      role: 'assistant',
+      content: reply.text || '',
+      recs: (reply.recs ?? []).map(rec => rec.id)
+    })
   } catch {
     bubbles.value.push({ role: 'bot', text: 'Сервер чата не отвечает. Проверьте, что бэкенд и ключ модели настроены, и попробуйте ещё раз.' })
   } finally {
@@ -167,6 +170,7 @@ function applyToPodbor(items: { match: Match }[]) {
                 v-for="entry in bubble.recs"
                 :key="entry.match.item.id"
                 :match="entry.match"
+                hide-score
               />
             </div>
             <p

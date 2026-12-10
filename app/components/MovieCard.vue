@@ -3,7 +3,7 @@ import type { Match } from '~/utils/recommender'
 import { POSTERS } from '~/data/posters'
 import { WATCH_SERVICES } from '~/data/watchlinks'
 
-const props = defineProps<{ match: Match }>()
+const props = defineProps<{ match: Match, hideScore?: boolean }>()
 
 // детерминированный градиент по id
 const hue = computed(() => {
@@ -68,6 +68,7 @@ const keywordText = computed(() => props.match.item.keywords.join(', '))
         class="text-5xl font-black text-white/80 tracking-widest drop-shadow"
       >{{ initials }}</span>
       <UBadge
+        v-if="!hideScore"
         :label="`${match.percent}%`"
         color="primary"
         variant="solid"
@@ -160,7 +161,9 @@ const keywordText = computed(() => props.match.item.keywords.join(', '))
               >{{ match.item.enTitle }}</span>
             </h3>
             <p class="text-sm">
-              {{ match.item.type }} · ★ {{ match.item.rating.toFixed(1) }} · совпадение {{ match.percent }}%
+              {{ match.item.type }} · ★ {{ match.item.rating.toFixed(1) }}<template v-if="!hideScore">
+                · совпадение {{ match.percent }}%
+              </template>
             </p>
             <p class="text-sm text-muted">
               {{ match.item.desc }}

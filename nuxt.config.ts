@@ -27,7 +27,9 @@ export default defineNuxtConfig({
     // Чат-консультант: Ollama Cloud (ключ только на сервере, в браузер не уходит).
     ollamaKey: process.env.OLLAMA_API_KEY || '',
     ollamaBase: process.env.OLLAMA_BASE_URL || 'https://ollama.com',
-    chatModel: process.env.CHAT_MODEL || 'deepseek-v4.1-flash:cloud'
+    chatModel: process.env.CHAT_MODEL || 'deepseek-v4.1-flash:cloud',
+    // Транскрипты диалогов в ~/AI/logs/kinovector-chat.jsonl (CHAT_LOG=0 выключает).
+    chatLog: process.env.CHAT_LOG !== '0'
   },
 
   routeRules: {
