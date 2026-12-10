@@ -27,6 +27,25 @@ _RATING_COLS = ["user_id", "item_id", "rating", "timestamp"]
 # --- Pydantic-модели ответов/запросов -------------------------------------
 
 
+class ProfileIn(BaseModel):
+    liked_item_ids: list[int] = Field(..., min_length=1, max_length=20)
+    k: int = Field(9, ge=1, le=50)
+    exclude_item_ids: list[int] = Field(default_factory=list)
+
+
+class ProfileItemOut(BaseModel):
+    item_id: int
+    score: float
+    title: str | None = None
+    year: int | None = None
+    genres: str | None = None
+
+
+class ProfileOut(BaseModel):
+    k: int
+    items: list[ProfileItemOut]
+
+
 class ItemOut(BaseModel):
     item_id: int
     title: str | None = None
@@ -118,6 +137,37 @@ def _fetch_item(db_path: str, item_id: int) -> dict[str, Any] | None:
     return dict(row) if row is not None else None
 
 
+def _content_engine(request: Request) -> Any:
+    """Лениво строит контентную модель по каталогу items и кеширует в app.state."""
+    engine = getattr(request.app.state, "content_engine", None)
+    if engine is not None:
+        return engine
+    import pandas as pd
+
+    from rec.content import ContentBasedRecommender
+
+    with closing(_connect(request.app.state.db_path)) as conn:
+        rows = conn.execute("SELECT item_id, title, genres FROM items").fetchall()
+    items = pd.DataFrame([dict(row) for row in rows], columns=["item_id", "title", "genres"])
+    # Для «похожих на лайкнутое» год только вредит: фильм 1999 года тянул бы к себе
+    # все фильмы того же года, а не того же жанра. Поэтому профиль — только жанры.
+    engine = ContentBasedRecommender(use_year=False).fit(pd.DataFrame(columns=_RATING_COLS), items)
+    request.app.state.content_engine = engine
+    return engine
+
+
+def _popularity(request: Request) -> dict[int, int]:
+    """Сколько оценок у каждого фильма — тай-брейк для контентной выдачи."""
+    cached = getattr(request.app.state, "popularity", None)
+    if cached is not None:
+        return cached
+    with closing(_connect(request.app.state.db_path)) as conn:
+        rows = conn.execute("SELECT item_id, COUNT(*) AS cnt FROM ratings GROUP BY item_id").fetchall()
+    popularity = {int(row["item_id"]): int(row["cnt"]) for row in rows}
+    request.app.state.popularity = popularity
+    return popularity
+
+
 def _search_items(db_path: str, query: str, limit: int) -> list[dict[str, Any]]:
     pattern = f"%{_escape_like(query)}%"
     with closing(_connect(db_path)) as conn:
@@ -182,6 +232,38 @@ def user_recommendations(
         for rec in recs[:k]
     ]
     return RecommendationsOut(user_id=user_id, model=state.model, k=k, items=items)
+
+
+@router.post("/recommend/by-profile", response_model=ProfileOut)
+def recommend_by_profile(payload: ProfileIn, request: Request) -> ProfileOut:
+    """Рекомендации по профилю вкусов: лайкнутые фильмы → близкие по контенту."""
+    db_path = request.app.state.db_path
+    engine = _content_engine(request)
+    pairs = engine.similar_items(
+        payload.liked_item_ids, k=payload.k, exclude_item_ids=payload.exclude_item_ids
+    )
+    if not pairs:
+        raise HTTPException(
+            status_code=400,
+            detail="ни один liked_item_ids не найден в каталоге",
+        )
+    popularity = _popularity(request)
+    # Одинаковый контентный скор (жанры+год) — сортируем по числу оценок, чтобы
+    # в выдаче не всплывали малоизвестные фильмы с тем же набором жанров.
+    pairs = sorted(pairs, key=lambda pair: (-pair[1], -popularity.get(pair[0], 0), pair[0]))[: payload.k]
+    items: list[ProfileItemOut] = []
+    for item_id, score in pairs:
+        meta = _fetch_item(db_path, item_id) or {}
+        items.append(
+            ProfileItemOut(
+                item_id=item_id,
+                score=score,
+                title=meta.get("title"),
+                year=meta.get("year"),
+                genres=meta.get("genres"),
+            )
+        )
+    return ProfileOut(k=payload.k, items=items)
 
 
 @router.get("/items/{item_id}", response_model=ItemOut)

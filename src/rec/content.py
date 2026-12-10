@@ -48,6 +48,7 @@ class ContentBasedRecommender:
         self._profiles: np.ndarray = np.zeros((0, 0), dtype=float)
         self._user_profiles: dict[int, np.ndarray] = {}
         self._seen: dict[int, set[int]] = {}
+        self._row_of: dict[int, int] = {}
 
     def fit(self, train: pd.DataFrame, items: pd.DataFrame | None = None) -> "ContentBasedRecommender":
         """Строит профили фильмов из items и профили пользователей из train."""
@@ -101,6 +102,7 @@ class ContentBasedRecommender:
 
         # Профиль пользователя: среднее профилей просмотренных, взвешенное rating.
         row_of = {int(item_id): row for row, item_id in enumerate(item_ids)}
+        self._row_of = row_of
         dim = profiles.shape[1]
         user_col = train["user_id"].to_numpy(dtype=np.int64)
         item_col = train["item_id"].to_numpy(dtype=np.int64)
@@ -121,6 +123,35 @@ class ContentBasedRecommender:
             if weight_sum > 0:
                 self._user_profiles[int(uid)] = profile / weight_sum
         return self
+
+    def similar_items(
+        self, item_ids: list[int], k: int = 10, exclude_item_ids: list[int] | None = None
+    ) -> list[tuple[int, float]]:
+        """Топ-k фильмов, близких к заданным (профиль вкусов без пользователя).
+
+        Профиль — среднее L2-нормированных профилей указанных айтемов; неизвестные
+        id игнорируются. Сами указанные айтемы из выдачи исключаются (они «уже
+        просмотрены»), плюс `exclude_item_ids`. Сортировка: скор по убыванию,
+        при равенстве — item_id по возрастанию.
+        """
+        if k <= 0 or self._profiles.size == 0:
+            return []
+        known = [int(i) for i in item_ids if int(i) in self._row_of]
+        if not known:
+            return []
+        rows = [self._row_of[i] for i in known]
+        profile = self._profiles[rows].mean(axis=0)
+        norm = float(np.linalg.norm(profile))
+        if norm == 0.0:
+            return []
+        scores = self._profiles @ (profile / norm)
+
+        skip = np.array(sorted({*known, *(int(i) for i in (exclude_item_ids or []))}), dtype=np.int64)
+        candidates = np.flatnonzero(~np.isin(self._item_ids, skip))
+        if candidates.size == 0:
+            return []
+        order = candidates[np.lexsort((self._item_ids[candidates], -scores[candidates]))]
+        return [(int(self._item_ids[i]), float(scores[i])) for i in order[:k]]
 
     def recommend(
         self, user_id: int, k: int = 10, exclude_seen: bool = True

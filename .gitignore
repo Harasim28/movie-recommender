@@ -9,3 +9,6 @@ data/ml-*/
 !data/download_movielens.py
 models/
 .env
+
+# артефакт обучения (собирается `python -m src.cli train`)
+data/*.db
