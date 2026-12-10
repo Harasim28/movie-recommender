@@ -53,6 +53,8 @@ class ItemOut(BaseModel):
     title: str | None = None
     genres: str | None = None
     year: int | None = None
+    rating: float | None = None
+    rating_count: int | None = None
 
 
 class ItemSearchOut(BaseModel):
@@ -130,10 +132,15 @@ def _connect(db_path: str) -> sqlite3.Connection:
     return conn
 
 
+_ITEM_COLUMNS = """item_id, title, genres, year,
+    (SELECT AVG(r.rating) FROM ratings r WHERE r.item_id = items.item_id) AS rating,
+    (SELECT COUNT(*) FROM ratings r WHERE r.item_id = items.item_id) AS rating_count"""
+
+
 def _fetch_item(db_path: str, item_id: int) -> dict[str, Any] | None:
     with closing(_connect(db_path)) as conn:
         row = conn.execute(
-            "SELECT item_id, title, genres, year FROM items WHERE item_id = ?",
+            f"SELECT {_ITEM_COLUMNS} FROM items WHERE item_id = ?",
             (item_id,),
         ).fetchone()
     return dict(row) if row is not None else None
@@ -210,7 +217,7 @@ def _search_items(
     params.append(limit)
     with closing(_connect(db_path)) as conn:
         rows = conn.execute(
-            "SELECT item_id, title, genres, year FROM items"
+            f"SELECT {_ITEM_COLUMNS} FROM items"
             f" WHERE {' AND '.join(where)} ORDER BY {order_sql} LIMIT ?",
             params,
         ).fetchall()
