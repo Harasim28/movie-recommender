@@ -1,6 +1,7 @@
 import kpMapRaw from '~~/app/data/kp-map.json'
 import linksMap from '~~/app/data/links-map.json'
 import { fallbackCard, kinopoiskFilm } from '~~/server/utils/kinopoisk'
+import { tmdbEnabled, tmdbMovie } from '~~/server/utils/tmdb'
 
 // Карточка фильма «по API»: MovieLens item_id → IMDb id → kinopoisk id (Wikidata) →
 // Kinopoisk API Unofficial (русское название, описание, постер). Если ключа нет или
@@ -34,9 +35,37 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, statusMessage: 'некорректный id' })
   }
 
-  const imdb = links[String(itemId)]?.i ?? null
+  const link = links[String(itemId)]
+  const imdb = link?.i ?? null
+  const tmdbId = link?.t ?? null
   const kpEntry = imdb ? kpIds[imdb] : undefined
   const kpId = kpEntry?.kp ?? null
+
+  // TMDB первым: русские карточки (language=ru-RU) и богатые постеры.
+  if (tmdbId && tmdbEnabled()) {
+    const tmdb = await tmdbMovie(tmdbId)
+    if (tmdb && tmdb.title) {
+      return {
+        ok: true,
+        source: 'tmdb',
+        card: {
+          itemId,
+          kpId,
+          title: tmdb.title,
+          originalTitle: tmdb.originalTitle,
+          year: tmdb.year,
+          overview: tmdb.overview,
+          posterUrl: tmdb.posterPath ? `/api/poster?p=${encodeURIComponent(tmdb.posterPath)}&s=w500` : null,
+          rating: tmdb.voteAverage,
+          ratingCount: tmdb.voteCount,
+          genres: tmdb.genres,
+          runtime: tmdb.runtime,
+          countries: [],
+          source: 'tmdb'
+        }
+      }
+    }
+  }
 
   if (kpId) {
     const card = await kinopoiskFilm(kpId, itemId)
