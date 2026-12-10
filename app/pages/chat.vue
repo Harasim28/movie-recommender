@@ -36,7 +36,8 @@ function toMatch(rec: { id: string, why: string }): Match | null {
   if (!item) return null
   // Процент — иллюстративный: чат не считает score, важна причина.
   // percent в чате не показывается (hideScore), поэтому любое значение; важна причина.
-  return { item, percent: 0, reasons: rec.why ? [{ label: rec.why }] : [] }
+  // «Почему тебе» рисуем отдельной строкой, а не чипом: длинная фраза ломала карточку.
+  return { item, percent: 0, reasons: [] }
 }
 
 const welcome: Bubble = {
@@ -182,11 +183,21 @@ function applyToPodbor(cards: CardEntry[]) {
                 v-for="(entry, cardIndex) in bubble.cards"
                 :key="cardIndex"
               >
-                <MovieCard
+                <div
                   v-if="entry.type === 'catalog'"
-                  :match="entry.match"
-                  hide-score
-                />
+                  class="flex flex-col gap-2"
+                >
+                  <MovieCard
+                    :match="entry.match"
+                    hide-score
+                  />
+                  <p
+                    v-if="entry.why"
+                    class="rounded-lg bg-primary/10 p-2 text-xs text-primary"
+                  >
+                    {{ entry.why }}
+                  </p>
+                </div>
                 <BaseMovieCard
                   v-else
                   :item-id="entry.itemId"
