@@ -61,7 +61,7 @@ function systemPrompt(likedIds: string[]): string {
 
 РЕКОМЕНДАЦИИ
 - Предлагай 3 варианта, каждый с одной короткой строкой «почему тебе» — только по реальным данным каталога (жанры, настроение, год, рейтинг, описание).
-- Фильмы бери из каталога (id из списка ниже). Если в каталоге нет подходящего — можно позвать инструмент search_movies и предложить фильм словами, без карточки.
+- Фильмы бери из каталога (id из списка ниже). Если в каталоге нет подходящего — позови search_movies, выбери из выдачи 2-3 фильма и верни их в recs полем item (числовой item_id) — карточку с постером и русским описанием сайт подтянет сам.
 - Не выдумывай факты: актёров, награды, годы, сюжет. Если данных нет — так и скажи.
 
 ИНСТРУМЕНТЫ
@@ -72,7 +72,8 @@ function systemPrompt(likedIds: string[]): string {
 
 ФОРМАТ ОТВЕТА — строго один JSON-объект, без markdown и без текста вокруг:
 фаза вопросов: {"phase":"ask","text":"<короткая реплика>","questions":["<вопрос>"],"presets":["<быстрый ответ 1>","<быстрый ответ 2>","<быстрый ответ 3>"]}
-фаза рекомендаций: {"phase":"recommend","text":"<1-2 предложения>","recs":[{"id":"<id из каталога>","why":"<почему тебе>"}],"note":"<что уточнить, если не то>"}
+фаза рекомендаций: {"phase":"recommend","text":"<1-2 предложения>","recs":[{"id":"<id из каталога, если фильм оттуда>","why":"<почему тебе>"}],"note":"<что уточнить, если не то>"}
+для фильма вне каталога вместо id используй «item»: {"item":12345,"why":"..."} — можно смешивать в одном массиве.
 
 Пользователь уже лайкнул: ${liked.length ? liked.join(', ') : 'ничего'}.
 
@@ -264,7 +265,9 @@ export default defineEventHandler(async (event) => {
         ? turn.recs
             .map((id) => {
               const item = CATALOG.find(title => title.id === id)
-              return item ? `${id} (${item.title}, ★${item.rating})` : null
+              if (item) return `${id} (${item.title}, ★${item.rating})`
+              // Фильм вне витрины помечаем item:<id>, чтобы модель не предлагала его снова.
+              return id.startsWith('item:') ? id : null
             })
             .filter((entry): entry is string => entry !== null)
         : []
@@ -330,13 +333,19 @@ export default defineEventHandler(async (event) => {
     const recsRaw = Array.isArray(parsed.recs) ? parsed.recs : []
     const recs = recsRaw
       .map((entry) => {
-        const record = entry as { id?: unknown, why?: unknown }
-        const id = typeof record.id === 'string' ? record.id : ''
-        const title = CATALOG.find(item => item.id === id)
-        if (!title) return null
-        return { id, why: typeof record.why === 'string' ? record.why : '' }
+        const record = entry as { id?: unknown, item?: unknown, why?: unknown }
+        const why = typeof record.why === 'string' ? record.why : ''
+        const catalogId = typeof record.id === 'string' ? record.id : ''
+        if (catalogId && CATALOG.some(title => title.id === catalogId)) {
+          return { kind: 'catalog' as const, id: catalogId, why }
+        }
+        const itemId = Number(record.item)
+        if (Number.isInteger(itemId) && itemId > 0) {
+          return { kind: 'base' as const, item: itemId, why }
+        }
+        return null
       })
-      .filter((entry): entry is { id: string, why: string } => entry !== null)
+      .filter((entry): entry is { kind: 'catalog', id: string, why: string } | { kind: 'base', item: number, why: string } => entry !== null)
       .slice(0, 4)
 
     return {

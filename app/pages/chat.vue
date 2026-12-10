@@ -10,15 +10,19 @@ interface ChatReply {
   text: string
   questions?: string[]
   presets?: string[]
-  recs?: { id: string, why: string }[]
+  recs?: ({ kind: 'catalog', id: string, why: string } | { kind: 'base', item: number, why: string })[]
   note?: string
 }
+
+type CardEntry
+  = | { type: 'catalog', match: Match }
+    | { type: 'base', itemId: number, why: string }
 
 interface Bubble {
   role: 'user' | 'bot'
   text: string
   presets?: string[]
-  recs?: { match: Match }[]
+  cards?: CardEntry[]
   note?: string
   questions?: string[]
 }
@@ -67,23 +71,28 @@ async function send(message?: string) {
       }
     })
 
-    const recs = (reply.recs ?? [])
-      .map(toMatch)
-      .filter((match): match is Match => match !== null)
-      .map(match => ({ match }))
+    const cards: CardEntry[] = []
+    for (const rec of reply.recs ?? []) {
+      if (rec.kind === 'catalog') {
+        const match = toMatch({ id: rec.id, why: rec.why })
+        if (match) cards.push({ type: 'catalog', match })
+      } else {
+        cards.push({ type: 'base', itemId: rec.item, why: rec.why })
+      }
+    }
 
     bubbles.value.push({
       role: 'bot',
       text: reply.text || 'Не получилось сформулировать ответ, попробуйте иначе.',
       presets: reply.phase === 'ask' ? reply.presets : undefined,
       questions: reply.phase === 'ask' ? reply.questions : undefined,
-      recs: recs.length > 0 ? recs : undefined,
+      cards: cards.length > 0 ? cards : undefined,
       note: reply.note || undefined
     })
     sentHistory.value.push({
       role: 'assistant',
       content: reply.text || '',
-      recs: (reply.recs ?? []).map(rec => rec.id)
+      recs: (reply.recs ?? []).map(rec => (rec.kind === 'catalog' ? rec.id : `item:${rec.item}`))
     })
   } catch {
     bubbles.value.push({ role: 'bot', text: 'Сервер чата не отвечает. Проверьте, что бэкенд и ключ модели настроены, и попробуйте ещё раз.' })
@@ -99,9 +108,12 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 
-function applyToPodbor(items: { match: Match }[]) {
-  const ids = items.map(entry => entry.match.item.id).join(',')
-  void navigateTo(`/?liked=${encodeURIComponent(ids)}`)
+function applyToPodbor(cards: CardEntry[]) {
+  const ids = cards
+    .filter((card): card is { type: 'catalog', match: Match } => card.type === 'catalog')
+    .map(card => card.match.item.id)
+  if (ids.length === 0) return
+  void navigateTo(`/?liked=${encodeURIComponent(ids.join(','))}`)
 }
 </script>
 
@@ -118,7 +130,7 @@ function applyToPodbor(items: { match: Match }[]) {
       </p>
     </header>
 
-    <section class="space-y-4">
+    <section class="space-y-4 pb-28">
       <div
         v-for="(bubble, index) in bubbles"
         :key="index"
@@ -162,16 +174,25 @@ function applyToPodbor(items: { match: Match }[]) {
           </div>
 
           <div
-            v-if="bubble.recs?.length"
+            v-if="bubble.cards?.length"
             class="space-y-3"
           >
             <div class="grid gap-4 sm:grid-cols-3">
-              <MovieCard
-                v-for="entry in bubble.recs"
-                :key="entry.match.item.id"
-                :match="entry.match"
-                hide-score
-              />
+              <template
+                v-for="(entry, cardIndex) in bubble.cards"
+                :key="cardIndex"
+              >
+                <MovieCard
+                  v-if="entry.type === 'catalog'"
+                  :match="entry.match"
+                  hide-score
+                />
+                <BaseMovieCard
+                  v-else
+                  :item-id="entry.itemId"
+                  :why="entry.why"
+                />
+              </template>
             </div>
             <p
               v-if="bubble.note"
@@ -180,10 +201,11 @@ function applyToPodbor(items: { match: Match }[]) {
               {{ bubble.note }}
             </p>
             <UButton
+              v-if="bubble.cards.some(card => card.type === 'catalog')"
               icon="i-lucide-sliders-horizontal"
               size="sm"
               variant="outline"
-              @click="applyToPodbor(bubble.recs)"
+              @click="applyToPodbor(bubble.cards)"
             >
               Применить к подбору
             </UButton>
@@ -203,7 +225,7 @@ function applyToPodbor(items: { match: Match }[]) {
       </div>
     </section>
 
-    <section class="sticky bottom-4 rounded-2xl border border-default bg-default/90 p-3 backdrop-blur">
+    <section class="sticky bottom-0 z-40 rounded-t-2xl border border-default bg-default p-3 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]">
       <div class="flex items-end gap-2">
         <UTextarea
           v-model="draft"
