@@ -21,6 +21,11 @@ export default defineNuxtConfig({
     }
   },
 
+  // Бэкенд-рекомендатель: POST /recommend/by-profile (FastAPI, ~/Study/movie-recommender).
+  runtimeConfig: {
+    movieApi: process.env.NUXT_MOVIE_API || 'http://127.0.0.1:8000'
+  },
+
   routeRules: {
     '/': { prerender: true }
   },

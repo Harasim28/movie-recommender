@@ -29,8 +29,50 @@ const fullResults = ref<Match[]>(recommend(CATALOG, prefs, CATALOG.length))
 const submitted = ref(false)
 const visibleCount = ref(PAGE_SIZE)
 
-const results = computed(() => fullResults.value.slice(0, visibleCount.value))
+// Бэкенд-рекомендатель (FastAPI) через server/api/recs: если ответил — его порядок
+// весовее локального, тайтлы без пары в MovieLens остаются на локальном скоре.
+const backendRank = ref<Record<string, number>>({})
+const backendSource = ref<'backend' | 'fallback'>('fallback')
+
+function applyBackendOrder(list: Match[]): Match[] {
+  const rank = backendRank.value
+  if (Object.keys(rank).length === 0) return list
+  const weight = (item: Match) => (rank[item.item.id] ?? -1)
+  return [...list].sort((a, b) => weight(b) - weight(a) || b.percent - a.percent)
+}
+
+const results = computed(() => applyBackendOrder(fullResults.value).slice(0, visibleCount.value))
 const hasMore = computed(() => fullResults.value.length > visibleCount.value)
+
+let recsTimer: ReturnType<typeof setTimeout> | undefined
+
+async function refreshBackendRecs() {
+  if (prefs.likedIds.length === 0) {
+    backendRank.value = {}
+    backendSource.value = 'fallback'
+    return
+  }
+  try {
+    const data = await $fetch<{ items: { catalogId: string, score: number }[], source: 'backend' | 'fallback' }>(
+      '/api/recs',
+      { method: 'POST', body: { likedIds: prefs.likedIds, limit: 24 } }
+    )
+    backendSource.value = data.source
+    backendRank.value = Object.fromEntries(data.items.map(item => [item.catalogId, item.score]))
+  } catch {
+    backendSource.value = 'fallback'
+    backendRank.value = {}
+  }
+}
+
+watch(
+  () => [prefs.likedIds.slice(), prefs.genres.slice(), prefs.moods.slice(), prefs.minRating] as const,
+  () => {
+    clearTimeout(recsTimer)
+    recsTimer = setTimeout(() => void refreshBackendRecs(), 400)
+  },
+  { deep: true }
+)
 
 // --- сортировки ---
 type ChipSort = 'popular' | 'alpha'
