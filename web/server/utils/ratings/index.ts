@@ -25,10 +25,13 @@ export async function resolveMeta(itemId: string, itemOverride?: Title) {
   const item = itemOverride ?? byId.get(itemId)
   if (!item) return { item: null, tmdbId: null, reason: 'unknown item' }
   const cached = getDb().prepare('SELECT tmdb_id, json, updated_at FROM meta_cache WHERE item_id=?').get(itemId) as { tmdb_id: number | null, json: string, updated_at: string } | undefined
-  if (cached && Date.now() - Date.parse(cached.updated_at) < META_TTL) {
+  // Неудачный поиск в TMDB кэшируем на час: иначе одна сетевая ошибка
+  // «замораживает» карточку без оценок на 30 дней.
+  const ttl = cached?.tmdb_id ? META_TTL : 3600000
+  if (cached && Date.now() - Date.parse(cached.updated_at) < ttl) {
     const cachedMeta = JSON.parse(cached.json) as Record<string, unknown>
     const complete = cachedMeta.tmdbId === cached.tmdb_id && (item.type === 'сериал' ? Number(cachedMeta.avgEpisodeMin) > 0 : !cachedMeta.collection || (cachedMeta.collection as { parts?: unknown[] }).parts?.length !== 0)
-    if (complete) return { item, tmdbId: cached.tmdb_id, meta: cachedMeta }
+    if (complete && cached.tmdb_id) return { item, tmdbId: cached.tmdb_id, meta: cachedMeta }
   }
   const found = cached?.tmdb_id ? { id: cached.tmdb_id } : (TMDB_OVERRIDES[itemId] ? { id: TMDB_OVERRIDES[itemId] } : await tmdbSearch(item.enTitle ?? item.title, item.year, item.type === 'сериал' ? 'tv' : 'movie'))
   const tmdbId = typeof found?.id === 'number' ? found.id : null
