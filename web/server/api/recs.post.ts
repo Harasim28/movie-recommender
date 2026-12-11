@@ -1,89 +1,51 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import type { H3Event } from 'h3'
+import { requireUser } from '../utils/auth'
+import { explicitIds, profileSignals, toPublic, type MlItem } from '../utils/recommendations'
 
-// Карта «id каталога фронта → movieId MovieLens», генерируется скриптом бэкенда:
-// scripts/build_catalog_map.py (см. ~/Study/movie-recommender).
-interface CatalogMap {
-  items: Record<string, number>
-  unmatched: string[]
-}
+interface Body { likedIds?: string[], limit?: number, mode?: 'profile' | 'surprise' }
+const TIMEOUT = 4000
+let popularCache: { at: number, items: MlItem[] } | undefined
 
-function loadCatalogMap(): CatalogMap {
-  try {
-    const raw = readFileSync(resolve(process.cwd(), 'app/data/catalog-map.json'), 'utf-8')
-    const parsed = JSON.parse(raw) as Partial<CatalogMap>
-    return { items: parsed.items ?? {}, unmatched: parsed.unmatched ?? [] }
-  } catch {
-    // Карты нет или она битая — фронт просто остаётся на локальном движке.
-    return { items: {}, unmatched: [] }
-  }
-}
-
-const catalogMap: CatalogMap = loadCatalogMap()
-
-const BACKEND_TIMEOUT_MS = 2000
-
-interface RecsBody {
-  likedIds?: string[]
-  limit?: number
-}
-
-interface BackendItem {
-  item_id: number
-  score: number
-}
-
-function isCatalogId(value: unknown): value is string {
-  return typeof value === 'string' && value.length > 0
-}
-
-export default defineEventHandler(async (event) => {
-  const body = await readBody<RecsBody>(event)
-  const rawLiked = body?.likedIds
-  const likedIds: string[] = Array.isArray(rawLiked) ? rawLiked.filter(isCatalogId) : []
-  const limit = Math.min(Math.max(Number(body?.limit) || 9, 1), 50)
-
-  const likedMovieIds = likedIds
-    .map(id => catalogMap.items[id])
-    .filter((id): id is number => typeof id === 'number')
-
-  if (likedMovieIds.length === 0) {
-    return { items: [], source: 'fallback' as const, reason: 'no-mapped-likes' }
-  }
-
-  const apiBase = (useRuntimeConfig(event).movieApi as string).replace(/\/+$/, '')
+async function backend<T>(event: H3Event, path: string, options: Record<string, unknown> = {}) {
+  const base = (useRuntimeConfig(event).movieApi as string).replace(/\/+$/, '')
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), BACKEND_TIMEOUT_MS)
-
+  const timer = setTimeout(() => controller.abort(), TIMEOUT)
   try {
-    const response = await $fetch<{ items: BackendItem[] }>(`${apiBase}/recommend/by-profile`, {
-      method: 'POST',
-      body: {
-        liked_item_ids: likedMovieIds,
-        k: Math.min(limit * 3, 50),
-        // Считаем только по каталогу фронта: остальные фильмы MovieLens нечем показать.
-        candidate_item_ids: Object.values(catalogMap.items)
-      },
-      signal: controller.signal
-    })
-    const idToCatalogId = new Map<number, string>()
-    for (const [catalogId, movieId] of Object.entries(catalogMap.items)) idToCatalogId.set(movieId, catalogId)
-
-    const items = (response.items ?? [])
-      .map(item => ({ catalogId: idToCatalogId.get(item.item_id), score: item.score }))
-      .filter((item): item is { catalogId: string, score: number } => Boolean(item.catalogId))
-      .slice(0, limit)
-
-    return items.length > 0
-      ? { items, source: 'backend' as const }
-      : { items: [], source: 'fallback' as const, reason: 'no-mapped-results' }
-  } catch (error) {
-    return {
-      items: [],
-      source: 'fallback' as const,
-      reason: error instanceof Error ? error.name : 'backend-error'
-    }
+    return await $fetch<T>(`${base}${path}`, { ...options, signal: controller.signal })
   } finally {
     clearTimeout(timer)
   }
+}
+async function popular(event: H3Event) {
+  if (popularCache && Date.now() - popularCache.at < 60000) return popularCache.items
+  const data = await backend<{ items?: { item_id: number, title: string, genres: string, year: number, rating: number, rating_count: number }[] }>(event, '/items?query=&limit=100')
+  const rows = Array.isArray(data?.items) ? data.items : []
+  popularCache = { at: Date.now(), items: rows.map(row => ({ item_id: row.item_id, title: row.title, year: row.year ?? null, genres: typeof row.genres === 'string' ? row.genres.split('|').filter(Boolean) : [], score: (row.rating_count ?? 0) * (row.rating ?? 0) })).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)) }
+  return popularCache.items
+}
+
+export default defineEventHandler(async (event) => {
+  const body = await readBody<Body>(event).catch(() => ({} as Body))
+  const limit = Math.min(Math.max(Number(body?.limit) || 9, 1), 50)
+  let userId: number | null = null
+  try {
+    userId = requireUser(event)
+  } catch { /* anonymous uses explicit signals only */ }
+  const profile = userId === null ? { liked: [], excluded: new Set<number>() } : profileSignals(userId)
+  const liked = explicitIds(body?.likedIds)
+  const likedIds = liked.length > 0 ? liked : profile.liked
+  const excluded = profile.excluded
+  if (likedIds.length === 0) {
+    try {
+      const items = (await popular(event)).filter(item => !excluded.has(item.item_id)).slice(0, limit).map(toPublic)
+      return { items, source: 'backend' as const, reason: 'popular' }
+    } catch { return { items: [], source: 'fallback' as const, reason: 'backend-unavailable' } }
+  }
+  try {
+    const response = await backend<{ items: MlItem[] }>(event, '/recommend/by-profile', { method: 'POST', body: { liked_item_ids: likedIds, exclude_item_ids: [...excluded], k: Math.min(limit * 2, 50) } })
+    const items = (response.items ?? []).filter(item => !excluded.has(item.item_id)).slice(0, limit).map(toPublic)
+    return { items, source: 'backend' as const }
+  } catch { return { items: [], source: 'fallback' as const, reason: 'backend-unavailable' } }
 })
+
+export { backend, popular }

@@ -1,11 +1,12 @@
 import { getDb, now } from '../../utils/db'
 import { requireUser } from '../../utils/auth'
 import { body, itemId } from '../../utils/validation'
+import { resolveItemId } from '../../utils/catalog'
 
 export default defineEventHandler(async (event) => {
   const userId = requireUser(event)
   const input = await body<{ itemId?: unknown, source?: unknown }>(event)
-  const id = itemId(input.itemId)
+  const id = resolveItemId(itemId(input.itemId))
   const source = typeof input.source === 'string' ? input.source.slice(0, 64) : null
   const time = now()
   const db = getDb()
