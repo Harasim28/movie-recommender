@@ -49,8 +49,19 @@ async function backend<T>(event: H3Event, path: string, options: Record<string, 
 
 async function popular(event: H3Event) {
   if (popularCache && Date.now() - popularCache.at < 60000) return popularCache.items
-  const data = await backend<{ items?: { item_id: number, title: string, genres: string, year: number, rating: number, rating_count: number }[] }>(event, '/items?query=&limit=100')
-  const rows = Array.isArray(data?.items) ? data.items : []
+  // Бэкенд отдаёт максимум 100 строк, а сортировка по числу оценок даёт
+  // почти только 1995 год. Несколько срезов по min_rating расширяют пул,
+  // иначе «новинки» в панели физически не из чего выбирать.
+  const slices = await Promise.all([0, 3, 4, 4.3].map(async (minRating) => {
+    const data = await backend<{ items?: { item_id: number, title: string, genres: string, year: number, rating: number, rating_count: number }[] }>(event, `/items?query=&limit=100&min_rating=${minRating}`).catch(() => null)
+    return Array.isArray(data?.items) ? data.items : []
+  }))
+  const seen = new Set<number>()
+  const rows = slices.flat().filter((row) => {
+    if (seen.has(row.item_id)) return false
+    seen.add(row.item_id)
+    return true
+  })
   const raw = rows.map(row => ({ item_id: row.item_id, title: row.title, year: row.year ?? null, genres: typeof row.genres === 'string' ? row.genres.split('|').filter(Boolean) : [], rating: row.rating ?? null, score: (row.rating_count ?? 0) * (row.rating ?? 0) }))
   const max = Math.max(1, ...raw.map(item => item.score ?? 0))
   popularCache = { at: Date.now(), items: raw.map(item => ({ ...item, score: (item.score ?? 0) / max })).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)) }
@@ -98,7 +109,25 @@ function applyPrefs(input: MlItem[], prefs?: RecPrefs): MlItem[] {
     items = items.filter(item => (item.rating ?? 0) >= threshold)
   }
 
-  const era = Number(prefs.eraBias ?? 0) / 100
+  const eraRaw = Number(prefs.eraBias ?? 0)
+  // Крайние положения ползунка должны быть видны: только новые или только
+  // классика, а не «+0.3 к скору» при разнице в сотни оценок.
+  if (eraRaw >= 50) {
+    // Каталог MovieLens 100k заканчивается в конце 90-х: «новинки» — это
+    // верх датасета, а не 2000-е.
+    for (const threshold of [2000, 1994, 1990]) {
+      const recent = items.filter(item => (item.year ?? 0) >= threshold)
+      if (recent.length >= 3) {
+        items = recent
+        break
+      }
+    }
+  } else if (eraRaw <= -50) {
+    const old = items.filter(item => (item.year ?? 9999) <= 1985)
+    if (old.length >= 3) items = old
+  }
+
+  const era = eraRaw / 100
   if (era !== 0) {
     const boosted = items.map((item) => {
       const yearFactor = Math.max(0, Math.min(1, ((item.year ?? 1990) - 1970) / 55))
