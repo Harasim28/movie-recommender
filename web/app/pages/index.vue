@@ -32,6 +32,7 @@ const submitted = ref(false)
 const visibleCount = ref(PAGE_SIZE)
 const loading = ref(false)
 const recReason = ref('')
+const recRelaxed = ref<string | null>(null)
 
 // Подбор идёт по полному каталогу MovieLens (9742), а не по витрине 78.
 // likedIds витрины сервер сам превращает в MovieLens id, остальные сигналы
@@ -56,6 +57,7 @@ async function loadRecs(limit = PAGE_SIZE) {
     })
     items.value = data.items || []
     recReason.value = data.source
+    recRelaxed.value = (data as { relaxed?: string | null }).relaxed ?? null
   } catch {
     recReason.value = 'error'
   } finally {
@@ -471,6 +473,12 @@ function onReset() {
           <UBadge
             :label="recReason === 'error' ? 'нет связи с бэкендом' : recReason === 'backend' ? 'полный каталог' : 'популярное'"
             color="neutral"
+            variant="subtle"
+          />
+          <UBadge
+            v-if="recRelaxed"
+            :label="recRelaxed === 'rating' ? 'фильтр рейтинга ослаблен' : 'фильтры ослаблены'"
+            color="warning"
             variant="subtle"
           />
         </div>

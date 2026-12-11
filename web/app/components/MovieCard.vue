@@ -75,6 +75,16 @@ const { user } = useAuth()
 const data = useUserData()
 const toast = useToast()
 
+// Сервер хранит канонический ml:<id>, а витринная карточка — cat-ключ.
+// Без перевода лайк и «просмотрено» теряются после перезагрузки.
+const itemKey = ref(props.match.item.id)
+onMounted(async () => {
+  const map = await $fetch<Record<string, string>>(`/api/item-map?ids=${encodeURIComponent(props.match.item.id)}`).catch(() => null)
+  const canonical = map?.[props.match.item.id]
+  if (canonical) itemKey.value = canonical
+  if (user.value) await data.ensure()
+})
+
 watch(modalOpen, (open) => {
   if (open) {
     loadDetails()
@@ -82,9 +92,9 @@ watch(modalOpen, (open) => {
   }
 })
 
-const isWatched = computed(() => data.watched(props.match.item.id))
-const liked = computed(() => data.signalOf(props.match.item.id) === 'like')
-const disliked = computed(() => data.signalOf(props.match.item.id) === 'dislike')
+const isWatched = computed(() => data.watched(itemKey.value))
+const liked = computed(() => data.signalOf(itemKey.value) === 'like')
+const disliked = computed(() => data.signalOf(itemKey.value) === 'dislike')
 
 function requireLogin(): boolean {
   if (user.value) return true
@@ -94,16 +104,16 @@ function requireLogin(): boolean {
 
 async function toggleWatched() {
   if (!requireLogin()) return
-  await data.setWatched(props.match.item.id, !isWatched.value)
+  await data.setWatched(itemKey.value, !isWatched.value)
 }
 
 async function react(signal: 'like' | 'dislike') {
   if (!requireLogin()) return
-  await data.toggleSignal(props.match.item.id, signal)
+  await data.toggleSignal(itemKey.value, signal)
 }
 
 function openExternal() {
-  if (user.value) data.setWatched(props.match.item.id, true).catch(() => {})
+  if (user.value) data.setWatched(itemKey.value, true).catch(() => {})
 }
 
 const watchPart = (part: MetaPart) => `https://www.justwatch.com/ru/search?q=${encodeURIComponent(part.year ? `${part.title} (${part.year})` : part.title)}`
@@ -342,7 +352,7 @@ const watchPart = (part: MetaPart) => `https://www.justwatch.com/ru/search?q=${e
                     color="neutral"
                     variant="ghost"
                     :aria-label="`Просмотрено: ${part.title}`"
-                    @click="data.setWatched(props.match.item.id, true)"
+                    @click="data.setWatched(itemKey, true)"
                   />
                 </li>
               </ol>

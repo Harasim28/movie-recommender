@@ -12,3 +12,7 @@ models/
 
 # артефакт обучения (собирается `python -m src.cli train`)
 data/*.db
+
+# SQLite runtime
+data/*.db-shm
+data/*.db-wal

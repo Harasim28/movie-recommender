@@ -49,11 +49,17 @@ async function backend<T>(event: H3Event, path: string, options: Record<string, 
 
 async function popular(event: H3Event) {
   if (popularCache && Date.now() - popularCache.at < 60000) return popularCache.items
-  // Бэкенд отдаёт максимум 100 строк, а сортировка по числу оценок даёт
-  // почти только 1995 год. Несколько срезов по min_rating расширяют пул,
-  // иначе «новинки» в панели физически не из чего выбирать.
-  const slices = await Promise.all([0, 3, 4, 4.3].map(async (minRating) => {
-    const data = await backend<{ items?: { item_id: number, title: string, genres: string, year: number, rating: number, rating_count: number }[] }>(event, `/items?query=&limit=100&min_rating=${minRating}`).catch(() => null)
+  // Бэкенд отдаёт максимум 100 строк. Берём срезы по рейтингу (популярные)
+  // и по годам (чтобы «новинки» и «классика» реально было из чего выбирать).
+  // order=popularity не используем: на 20 строк он считает ~19 секунд.
+  const paths = [
+    ...[0, 3, 4, 4.3].map(rating => `/items?query=&limit=100&min_rating=${rating}`),
+    '/items?query=&limit=100&year_from=1990',
+    '/items?query=&limit=100&year_from=2000',
+    '/items?query=&limit=100&year_to=1985'
+  ]
+  const slices = await Promise.all(paths.map(async (path) => {
+    const data = await backend<{ items?: { item_id: number, title: string, genres: string, year: number, rating: number, rating_count: number }[] }>(event, path).catch(() => null)
     return Array.isArray(data?.items) ? data.items : []
   }))
   const seen = new Set<number>()
@@ -139,6 +145,18 @@ function applyPrefs(input: MlItem[], prefs?: RecPrefs): MlItem[] {
   return items
 }
 
+// Если строгие фильтры не оставили ничего, лучше показать профильную выдачу
+// с явной пометкой «фильтр ослаблен», чем пустой экран.
+function applyWithFallback(input: MlItem[], prefs?: RecPrefs): { items: MlItem[], relaxed: string | null } {
+  if (!prefs) return { items: input, relaxed: null }
+  const strict = applyPrefs(input, prefs)
+  if (strict.length) return { items: strict, relaxed: null }
+  const withoutRating = applyPrefs(input, { ...prefs, minRating: 0 })
+  if (withoutRating.length) return { items: withoutRating, relaxed: 'rating' }
+  const bare = applyPrefs(input, { ...prefs, minRating: 0, genres: [], moods: [], keywords: [], customMood: '' })
+  return { items: bare.length ? bare : input, relaxed: 'prefs' }
+}
+
 export default defineEventHandler(async (event) => {
   const body = await readBody<Body>(event).catch(() => ({} as Body))
   const limit = Math.min(Math.max(Number(body?.limit) || 9, 1), 50)
@@ -153,12 +171,14 @@ export default defineEventHandler(async (event) => {
   const excluded = profile.excluded
   if (likedIds.length === 0) {
     try {
-      const filtered = applyPrefs((await popular(event)).map(normalizeItem).filter(item => !excluded.has(item.item_id)), prefs)
+      const pool = (await popular(event)).map(normalizeItem).filter(item => !excluded.has(item.item_id))
+      const applied = applyWithFallback(pool, prefs)
+      const filtered = applied.items
       // После буста эры score может выйти за 1 — нормализуем, чтобы UI
       // показывал проценты, а не «1136%».
       const max = Math.max(1, ...filtered.map(item => item.score ?? 0))
       const items = filtered.slice(0, limit).map(item => toPublic({ ...item, score: (item.score ?? 0) / max }))
-      return { items, source: 'backend' as const, reason: 'popular' }
+      return { items, source: 'backend' as const, reason: 'popular', relaxed: applied.relaxed }
     } catch { return { items: [], source: 'fallback' as const, reason: 'backend-unavailable' } }
   }
   try {
@@ -179,8 +199,9 @@ export default defineEventHandler(async (event) => {
         return { ...base, rating: hit?.item_id === base.item_id ? hit.rating : null }
       } catch { return base }
     }))
-    const items = applyPrefs(normalized.filter(item => !excluded.has(item.item_id)), prefs).slice(0, limit).map(toPublic)
-    return { items, source: 'backend' as const }
+    const applied = applyWithFallback(normalized.filter(item => !excluded.has(item.item_id)), prefs)
+    const items = applied.items.slice(0, limit).map(toPublic)
+    return { items, source: 'backend' as const, relaxed: applied.relaxed }
   } catch { return { items: [], source: 'fallback' as const, reason: 'backend-unavailable' } }
 })
 

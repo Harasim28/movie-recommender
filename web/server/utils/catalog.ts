@@ -15,7 +15,7 @@ function map(): CatalogMap {
 
 export function resolveItemId(value: string): string {
   if (/^ml:\d+$/.test(value)) return value
-  if (/^cat:\d+$/.test(value)) {
+  if (value.startsWith('cat:')) {
     const id = map().items[value.slice(4)]
     return typeof id === 'number' ? `ml:${id}` : value
   }
