@@ -33,6 +33,12 @@ try {
   if (withPrefs.items.length < 1) throw new Error('profile recs with prefs: пустая выдача')
   if (!withPrefs.items.every(i => Array.isArray(i.genres))) throw new Error('profile recs with prefs: genres не массив')
 
+  // Дефолтные фильтры главной + витринный лайк: раньше давало 0 карточек.
+  const lotr = await check('profile recs lotr-return', '/api/recs', { method: 'POST', body: JSON.stringify({ likedIds: ['lotr-return'], limit: 9, prefs: { genres: ['фантастика', 'триллер'], moods: ['умное'], keywords: [], customMood: '', minRating: 7, eraBias: 40 } }) })
+  if (lotr.items.length < 3) throw new Error(`lotr-return: пустая выдача (${lotr.items.length})`)
+  const coconut = await check('profile recs coconut', '/api/recs', { method: 'POST', body: JSON.stringify({ likedIds: ['coconut'], limit: 9, prefs: { genres: ['фантастика', 'триллер'], moods: ['умное'], keywords: [], customMood: '', minRating: 7, eraBias: 40 } }) })
+  if (coconut.items.length < 3) throw new Error(`coconut: пустая выдача (${coconut.items.length})`)
+
   const surprise = await check('surprise', '/api/surprise', { method: 'POST' })
   if (!surprise.item?.movieLensId) throw new Error('surprise: пустой item')
 
