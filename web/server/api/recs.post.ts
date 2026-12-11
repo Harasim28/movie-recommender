@@ -160,7 +160,7 @@ export default defineEventHandler(async (event) => {
   try {
     userId = requireUser(event)
   } catch { /* anonymous uses explicit signals only */ }
-  const profile = userId === null ? { liked: [], excluded: new Set<number>() } : profileSignals(userId)
+  const profile = userId === null ? { liked: [], excluded: new Set<number>(), genres: [] as string[] } : profileSignals(userId)
   const liked = explicitIds(body?.likedIds)
   const likedIds = liked.length > 0 ? liked : profile.liked
   const excluded = profile.excluded
