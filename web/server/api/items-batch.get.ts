@@ -17,7 +17,7 @@ export default defineEventHandler(async (event) => {
   const items = await Promise.all(ids.map(async (id) => {
     const found = lookup(id)
     if (found) {
-      return { itemId: id, title: found.title, year: found.year, genres: found.genres, posterUrl: `/api/poster?id=${encodeURIComponent(found.id)}` }
+      return { itemId: id, title: found.title, year: found.year, genres: found.genres, posterUrl: `/posters/${found.id}.jpg` }
     }
     const movieLensId = Number(id.startsWith('ml:') ? id.slice(3) : id)
     if (!Number.isInteger(movieLensId) || movieLensId <= 0) return null

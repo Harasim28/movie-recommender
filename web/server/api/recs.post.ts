@@ -1,6 +1,7 @@
 import type { H3Event } from 'h3'
 import { requireUser } from '../utils/auth'
 import { explicitIds, profileSignals, toPublic, type MlItem } from '../utils/recommendations'
+import { GENRE_MAP } from '../utils/genres'
 
 interface RecPrefs {
   genres?: string[]
@@ -16,17 +17,6 @@ let popularCache: { at: number, items: MlItem[] } | undefined
 
 // Настроения витрины не существуют в MovieLens — переводим их в жанры,
 // иначе панель предпочтений на главной ничего не меняет.
-// Жанры витрины русские, MovieLens — английские: без перевода фильтр
-// по жанрам не совпадает никогда и панель остаётся мёртвой.
-const GENRE_MAP: Record<string, string> = {
-  драма: 'Drama', фантастика: 'Sci-Fi', криминал: 'Crime', триллер: 'Thriller',
-  боевик: 'Action', детектив: 'Mystery', комедия: 'Comedy', приключения: 'Adventure',
-  мелодрама: 'Romance', фэнтези: 'Fantasy', ужасы: 'Horror', анимация: 'Animation',
-  исторический: 'History', вестерн: 'Western', музыка: 'Musical', мюзикл: 'Musical',
-  военный: 'War', нуар: 'Film-Noir', семейный: 'Children', детский: 'Children',
-  документальный: 'Documentary', мультфильм: 'Animation'
-}
-
 const MOOD_GENRES: Record<string, string[]> = {
   напряжённое: ['Thriller', 'Horror', 'Mystery'],
   уютное: ['Comedy', 'Family', 'Animation', 'Romance'],
@@ -177,13 +167,17 @@ export default defineEventHandler(async (event) => {
   if (likedIds.length === 0) {
     try {
       const pool = (await popular(event)).map(normalizeItem).filter(item => !excluded.has(item.item_id))
-      const applied = applyWithFallback(pool, prefs)
+      // Витринные тайтлы без MovieLens-пары дают жанровые предпочтения.
+      const profilePrefs = profile.genres?.length
+        ? { ...prefs, genres: [...(prefs?.genres ?? []), ...profile.genres] }
+        : prefs
+      const applied = applyWithFallback(pool, profilePrefs)
       const filtered = applied.items
       // После буста эры score может выйти за 1 — нормализуем, чтобы UI
       // показывал проценты, а не «1136%».
       const max = Math.max(1, ...filtered.map(item => item.score ?? 0))
       const items = filtered.slice(0, limit).map(item => toPublic({ ...item, score: (item.score ?? 0) / max }))
-      return { items, source: 'backend' as const, reason: 'popular', relaxed: applied.relaxed }
+      return { items, source: 'backend' as const, reason: profile.genres?.length ? 'profile' : 'popular', relaxed: applied.relaxed }
     } catch { return { items: [], source: 'fallback' as const, reason: 'backend-unavailable' } }
   }
   try {

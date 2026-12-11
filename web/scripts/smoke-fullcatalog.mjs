@@ -43,6 +43,8 @@ try {
   // должна показывать их название, а не технический слаг.
   const batch = await check('items-batch catalog slug', '/api/items-batch?ids=breaking-bad,cat:matrix')
   if (!batch.items?.[0]?.title || !batch.items?.[0]?.posterUrl) throw new Error('items-batch: витринный id без названия/постера')
+  const posterResponse = await fetch(`${base}${batch.items[0].posterUrl}`, { method: 'HEAD' })
+  if (posterResponse.status !== 200) throw new Error(`items-batch: постер ${batch.items[0].posterUrl} отдаёт ${posterResponse.status}`)
 
   const surprise = await check('surprise', '/api/surprise', { method: 'POST' })
   if (!surprise.item?.movieLensId) throw new Error('surprise: пустой item')
