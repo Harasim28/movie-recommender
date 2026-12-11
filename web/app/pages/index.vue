@@ -216,11 +216,11 @@ function onReset() {
         </p>
         <div class="flex justify-center gap-2">
           <UButton
-            icon="i-lucide-dices"
+            icon="i-lucide-sparkles"
             size="lg"
-            to="/surprise"
+            to="#prefs"
           >
-            Удиви меня
+            Настроить подбор
           </UButton>
         </div>
       </div>

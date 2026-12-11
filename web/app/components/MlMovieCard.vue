@@ -81,7 +81,14 @@ function openWatch() {
 </script>
 
 <template>
-  <article class="flex flex-col overflow-hidden rounded-xl border border-default bg-elevated">
+  <article
+    role="button"
+    tabindex="0"
+    class="flex cursor-pointer flex-col overflow-hidden rounded-xl border border-default bg-elevated transition hover:border-primary/60"
+    @click="openDetails"
+    @keydown.enter="openDetails"
+    @keydown.space.prevent="openDetails"
+  >
     <div class="relative aspect-2/3 overflow-hidden bg-neutral-800">
       <img
         v-if="!posterFailed"
@@ -145,7 +152,7 @@ function openWatch() {
           :variant="liked ? 'solid' : 'ghost'"
           size="xs"
           :aria-label="`Нравится: ${item.title}`"
-          @click="react('like')"
+          @click.stop="react('like')"
         />
         <UButton
           :icon="disliked ? 'i-lucide-thumbs-down' : 'i-lucide-thumbs-down'"
@@ -153,7 +160,7 @@ function openWatch() {
           :variant="disliked ? 'solid' : 'ghost'"
           size="xs"
           :aria-label="`Не нравится: ${item.title}`"
-          @click="react('dislike')"
+          @click.stop="react('dislike')"
         />
         <UButton
           :icon="isWatched ? 'i-lucide-check-check' : 'i-lucide-check'"
@@ -161,7 +168,7 @@ function openWatch() {
           :variant="isWatched ? 'solid' : 'ghost'"
           size="xs"
           :aria-label="`Просмотрено: ${item.title}`"
-          @click="markWatched"
+          @click.stop="markWatched"
         />
         <UButton
           icon="i-lucide-info"
@@ -169,7 +176,7 @@ function openWatch() {
           variant="ghost"
           size="xs"
           :aria-label="`Подробнее: ${item.title}`"
-          @click="openDetails"
+          @click.stop="openDetails"
         />
         <UButton
           :to="watchHref"
@@ -181,7 +188,7 @@ function openWatch() {
           variant="soft"
           size="xs"
           class="ml-auto"
-          @click="openWatch"
+          @click.stop="openWatch"
         />
       </div>
     </div>
