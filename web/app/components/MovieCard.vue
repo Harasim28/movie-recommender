@@ -39,6 +39,74 @@ const links = computed(() => {
   }))
 })
 const keywordText = computed(() => props.match.item.keywords.join(', '))
+
+// --- оценки и метаданные (этап 2: /api/ratings и /api/meta) ---
+interface ProviderRating { provider: string, label: string, score: number, votes?: number, url?: string }
+interface MetaPart { title: string, year?: number | null, order?: number, tmdbId?: number, itemId?: string }
+interface TitleMeta {
+  kind?: 'movie' | 'series'
+  runtimeMin?: number | null
+  seasons?: number | null
+  episodes?: number | null
+  avgEpisodeMin?: number | null
+  collection?: { name: string, parts: MetaPart[] } | null
+}
+const meta = ref<TitleMeta | null>(null)
+const ratings = ref<{ ratings: ProviderRating[], average: { score: number, votes: number, providers: number } | null } | null>(null)
+const detailsLoading = ref(false)
+
+async function loadDetails() {
+  if (meta.value || detailsLoading.value) return
+  detailsLoading.value = true
+  try {
+    const id = props.match.item.id
+    const [m, r] = await Promise.all([
+      $fetch<TitleMeta>(`/api/meta/${encodeURIComponent(id)}`).catch(() => null),
+      $fetch<{ ratings: ProviderRating[], average: { score: number, votes: number, providers: number } | null }>(`/api/ratings/${encodeURIComponent(id)}`).catch(() => null)
+    ])
+    meta.value = m
+    ratings.value = r
+  } finally {
+    detailsLoading.value = false
+  }
+}
+
+const { user } = useAuth()
+const data = useUserData()
+const toast = useToast()
+
+watch(modalOpen, (open) => {
+  if (open) {
+    loadDetails()
+    if (user.value) data.ensure()
+  }
+})
+
+const isWatched = computed(() => data.watched(props.match.item.id))
+const liked = computed(() => data.signalOf(props.match.item.id) === 'like')
+const disliked = computed(() => data.signalOf(props.match.item.id) === 'dislike')
+
+function requireLogin(): boolean {
+  if (user.value) return true
+  toast.add({ title: 'Нужен вход', description: 'Войдите, чтобы сохранять фильмы и оценки.', color: 'warning' })
+  return false
+}
+
+async function toggleWatched() {
+  if (!requireLogin()) return
+  await data.setWatched(props.match.item.id, !isWatched.value)
+}
+
+async function react(signal: 'like' | 'dislike') {
+  if (!requireLogin()) return
+  await data.toggleSignal(props.match.item.id, signal)
+}
+
+function openExternal() {
+  if (user.value) data.setWatched(props.match.item.id, true).catch(() => {})
+}
+
+const watchPart = (part: MetaPart) => `https://www.justwatch.com/ru/search?q=${encodeURIComponent(part.year ? `${part.title} (${part.year})` : part.title)}`
 </script>
 
 <template>
@@ -193,6 +261,147 @@ const keywordText = computed(() => props.match.item.keywords.join(', '))
           Ключевые слова: {{ keywordText }}
         </p>
 
+        <div
+          v-if="detailsLoading"
+          class="flex items-center gap-2 text-sm text-muted"
+        >
+          <UIcon
+            name="i-lucide-loader-circle"
+            class="size-4 animate-spin"
+          />
+          Загружаем оценки и метаданные…
+        </div>
+
+        <template v-else>
+          <div
+            v-if="meta"
+            class="space-y-2"
+          >
+            <div class="flex flex-wrap gap-1">
+              <UBadge
+                v-if="meta.kind === 'movie' && meta.runtimeMin"
+                :label="`${meta.runtimeMin} мин`"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+              />
+              <UBadge
+                v-if="meta.kind === 'series' && meta.seasons"
+                :label="`${meta.seasons} сез.`"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+              />
+              <UBadge
+                v-if="meta.kind === 'series' && meta.episodes"
+                :label="`${meta.episodes} сер.`"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+              />
+              <UBadge
+                v-if="meta.kind === 'series' && meta.avgEpisodeMin"
+                :label="`~${Math.round(meta.avgEpisodeMin)} мин/серия`"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+              />
+              <UBadge
+                v-if="meta.collection && meta.collection.parts.length"
+                :label="`${meta.collection.parts.length} частей`"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+              />
+            </div>
+
+            <div
+              v-if="meta.collection && meta.collection.parts.length"
+              class="rounded-lg border border-default p-2"
+            >
+              <p class="mb-1 text-xs font-semibold">
+                Порядок просмотра: {{ meta.collection.name }}
+              </p>
+              <ol class="space-y-1">
+                <li
+                  v-for="(part, index) in [...meta.collection.parts].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))"
+                  :key="`${part.tmdbId}-${index}`"
+                  class="flex items-center gap-2 text-xs"
+                >
+                  <span class="w-4 text-muted">{{ index + 1 }}.</span>
+                  <a
+                    :href="watchPart(part)"
+                    target="_blank"
+                    rel="noopener nofollow"
+                    class="truncate text-primary hover:underline"
+                  >{{ part.title }}<span class="text-muted"> ({{ part.year }})</span></a>
+                  <UButton
+                    v-if="user"
+                    icon="i-lucide-check"
+                    size="xs"
+                    color="neutral"
+                    variant="ghost"
+                    :aria-label="`Просмотрено: ${part.title}`"
+                    @click="data.setWatched(props.match.item.id, true)"
+                  />
+                </li>
+              </ol>
+            </div>
+          </div>
+
+          <div
+            v-if="ratings && ratings.ratings.length"
+            class="rounded-lg border border-default p-2"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <UBadge
+                v-if="ratings.average"
+                :label="`средняя ${ratings.average.score.toFixed(1)}`"
+                color="primary"
+                variant="solid"
+                size="sm"
+              />
+              <a
+                v-for="r in ratings.ratings"
+                :key="r.provider"
+                :href="r.url || '#'"
+                target="_blank"
+                rel="noopener nofollow"
+                class="text-xs text-muted hover:text-primary"
+              >{{ r.label }} {{ r.score.toFixed(1) }}<template v-if="r.votes">
+                ({{ r.votes }})
+              </template></a>
+            </div>
+          </div>
+        </template>
+
+        <div class="flex flex-wrap gap-2">
+          <UButton
+            :icon="liked ? 'i-lucide-heart' : 'i-lucide-heart'"
+            :label="liked ? 'В избранном' : 'Нравится'"
+            :color="liked ? 'error' : 'neutral'"
+            :variant="liked ? 'solid' : 'soft'"
+            size="sm"
+            @click="react('like')"
+          />
+          <UButton
+            :icon="disliked ? 'i-lucide-thumbs-down' : 'i-lucide-thumbs-down'"
+            :label="disliked ? 'Скрыть похожее' : 'Не моё'"
+            :color="disliked ? 'warning' : 'neutral'"
+            :variant="disliked ? 'solid' : 'soft'"
+            size="sm"
+            @click="react('dislike')"
+          />
+          <UButton
+            :icon="isWatched ? 'i-lucide-check-check' : 'i-lucide-check'"
+            :label="isWatched ? 'Просмотрено' : 'Отметить просмотренным'"
+            :color="isWatched ? 'success' : 'neutral'"
+            variant="soft"
+            size="sm"
+            @click="toggleWatched"
+          />
+        </div>
+
         <USeparator label="Где смотреть" />
 
         <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
@@ -209,6 +418,7 @@ const keywordText = computed(() => props.match.item.keywords.join(', '))
             size="sm"
             block
             icon="i-lucide-external-link"
+            @click="openExternal"
           />
         </div>
         <p class="text-xs text-muted">

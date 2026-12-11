@@ -223,16 +223,16 @@ function onReset() {
           Что посмотреть сегодня?
         </h1>
         <p class="text-lg text-muted max-w-2xl mx-auto">
-          Отметьте любимые жанры и настроение — «КиноВектор» подберёт девять фильмов и сериалов
-          прямо у вас в браузере. Никаких серверов и аккаунтов: анализ предпочтений идёт на вашем устройстве.
+          Отметьте любимые жанры и настроение — «КиноВектор» подберёт фильм по вашему профилю:
+          истории просмотра, библиотеке и оценкам. Войдите, чтобы профиль сохранялся на сервере.
         </p>
         <div class="flex justify-center gap-2">
           <UButton
-            icon="i-lucide-clapperboard"
+            icon="i-lucide-dices"
             size="lg"
-            to="#prefs"
+            to="/surprise"
           >
-            Подобрать кино
+            Удиви меня
           </UButton>
         </div>
       </div>
@@ -428,11 +428,11 @@ function onReset() {
 
           <div class="flex gap-3">
             <UButton
-              label="Подобрать фильмы"
-              icon="i-lucide-sparkles"
+              label="Удиви меня"
+              icon="i-lucide-dices"
               size="lg"
               class="flex-1 justify-center"
-              @click="onSubmit"
+              to="/surprise"
             />
             <UButton
               label="Сбросить"

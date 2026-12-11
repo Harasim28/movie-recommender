@@ -13,7 +13,10 @@ useHead({
 })
 
 const title = 'КиноВектор — подбор фильмов и сериалов'
-const description = 'Подборка фильмов и сериалов по вашим предпочтениям. Анализ идёт прямо в браузере, без серверов и аккаунтов.'
+const description = 'Подборка фильмов и сериалов по вашим предпочтениям: история просмотра, лайки и библиотека.'
+
+const { user, loadMe } = useAuth()
+onMounted(() => loadMe())
 
 useSeoMeta({
   title,
@@ -40,13 +43,24 @@ useSeoMeta({
       </template>
 
       <template #right>
-        <UButton
-          to="#prefs"
-          label="Подобрать"
-          color="primary"
-          variant="solid"
-          size="sm"
-        />
+        <div class="flex items-center gap-2">
+          <UButton
+            to="/surprise"
+            label="Удиви меня"
+            icon="i-lucide-dices"
+            color="primary"
+            variant="solid"
+            size="sm"
+          />
+          <UButton
+            :to="user ? '/profile' : '/login'"
+            :label="user ? user.username : 'Войти'"
+            :icon="user ? 'i-lucide-user-round' : 'i-lucide-log-in'"
+            color="neutral"
+            variant="outline"
+            size="sm"
+          />
+        </div>
       </template>
     </UHeader>
 
