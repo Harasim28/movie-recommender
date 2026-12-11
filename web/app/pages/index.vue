@@ -174,6 +174,16 @@ onMounted(() => {
 watch(prefs, persist, { deep: true })
 watch(submitted, persist)
 
+// Фильтры должны влиять сразу: перезапрашиваем выдачу после паузы,
+// чтобы быстрые клики по чипам не порождали запрос на каждый клик.
+let recsTimer: ReturnType<typeof setTimeout> | undefined
+watch(prefs, () => {
+  if (!submitted.value && !items.value.length) return
+  clearTimeout(recsTimer)
+  recsTimer = setTimeout(() => void loadRecs(), 500)
+}, { deep: true })
+onBeforeUnmount(() => clearTimeout(recsTimer))
+
 function onSubmit() {
   visibleCount.value = PAGE_SIZE
   submitted.value = true

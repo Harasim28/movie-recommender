@@ -16,6 +16,17 @@ let popularCache: { at: number, items: MlItem[] } | undefined
 
 // Настроения витрины не существуют в MovieLens — переводим их в жанры,
 // иначе панель предпочтений на главной ничего не меняет.
+// Жанры витрины русские, MovieLens — английские: без перевода фильтр
+// по жанрам не совпадает никогда и панель остаётся мёртвой.
+const GENRE_MAP: Record<string, string> = {
+  драма: 'Drama', фантастика: 'Sci-Fi', криминал: 'Crime', триллер: 'Thriller',
+  боевик: 'Action', детектив: 'Mystery', комедия: 'Comedy', приключения: 'Adventure',
+  мелодрама: 'Romance', фэнтези: 'Fantasy', ужасы: 'Horror', анимация: 'Animation',
+  исторический: 'History', вестерн: 'Western', музыка: 'Musical', мюзикл: 'Musical',
+  военный: 'War', нуар: 'Film-Noir', семейный: 'Children', детский: 'Children',
+  документальный: 'Documentary', мультфильм: 'Animation'
+}
+
 const MOOD_GENRES: Record<string, string[]> = {
   напряжённое: ['Thriller', 'Horror', 'Mystery'],
   уютное: ['Comedy', 'Family', 'Animation', 'Romance'],
@@ -49,7 +60,7 @@ async function popular(event: H3Event) {
 function applyPrefs(input: MlItem[], prefs?: RecPrefs): MlItem[] {
   if (!prefs) return input
   const wanted = new Set<string>()
-  for (const genre of prefs.genres ?? []) wanted.add(genre)
+  for (const genre of prefs.genres ?? []) wanted.add(GENRE_MAP[genre.trim().toLowerCase()] ?? genre)
   for (const mood of [...(prefs.moods ?? []), prefs.customMood ?? '']) {
     for (const genre of MOOD_GENRES[mood.trim().toLowerCase()] ?? []) wanted.add(genre)
   }
