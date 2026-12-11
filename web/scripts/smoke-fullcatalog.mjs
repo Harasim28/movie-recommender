@@ -28,6 +28,11 @@ try {
   if (recs.items.length !== 6) throw new Error(`profile recs: ожидалось 6, получено ${recs.items.length}`)
   if (!recs.items.every(i => i.movieLensId && i.title)) throw new Error('profile recs: нет title/movieLensId')
 
+  // Регрессия: главная всегда шлёт prefs, а /recommend/by-profile отдаёт genres строкой.
+  const withPrefs = await check('profile recs with prefs', '/api/recs', { method: 'POST', body: JSON.stringify({ limit: 6, prefs: { genres: ['фантастика', 'триллер'], moods: ['умное'], keywords: [], customMood: '', minRating: 7, eraBias: 40 } }) })
+  if (withPrefs.items.length < 1) throw new Error('profile recs with prefs: пустая выдача')
+  if (!withPrefs.items.every(i => Array.isArray(i.genres))) throw new Error('profile recs with prefs: genres не массив')
+
   const surprise = await check('surprise', '/api/surprise', { method: 'POST' })
   if (!surprise.item?.movieLensId) throw new Error('surprise: пустой item')
 

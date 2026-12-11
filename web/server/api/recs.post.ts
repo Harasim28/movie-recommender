@@ -57,6 +57,17 @@ async function popular(event: H3Event) {
   return popularCache.items
 }
 
+// Бэкенд /recommend/by-profile отдаёт genres строкой («Action|Drama»),
+// а популярная ветка — массивом. Приводим к одному виду до фильтрации,
+// иначе item.genres.some падает и главная остаётся пустой.
+function normalizeItem(item: MlItem): MlItem {
+  const genres = item.genres as unknown
+  return {
+    ...item,
+    genres: Array.isArray(genres) ? genres as string[] : String(genres ?? '').split('|').filter(Boolean)
+  }
+}
+
 function applyPrefs(input: MlItem[], prefs?: RecPrefs): MlItem[] {
   if (!prefs) return input
   const wanted = new Set<string>()
@@ -68,7 +79,7 @@ function applyPrefs(input: MlItem[], prefs?: RecPrefs): MlItem[] {
   let items = input
   if (wanted.size) {
     // Фильтр мягкий: если комбинация слишком узкая, лучше показать хоть что-то.
-    const filtered = items.filter(item => item.genres.some(genre => wanted.has(genre)))
+    const filtered = items.filter(item => (item.genres ?? []).some(genre => wanted.has(genre)))
     if (filtered.length >= 3) items = filtered
   }
 
@@ -82,8 +93,9 @@ function applyPrefs(input: MlItem[], prefs?: RecPrefs): MlItem[] {
   if (minRating > 0) {
     // MovieLens-рейтинг пятибалльный, панель — десятибалльная.
     const threshold = minRating > 5 ? minRating / 2 : minRating
-    const filtered = items.filter(item => (item.rating ?? 0) >= threshold || item.rating == null)
-    if (filtered.length >= 3) items = filtered
+    // Рейтинг — жёсткое условие: «мягкий откат» показывал фильмы 3.5 при
+    // запрошенных 9 и выглядел как обман.
+    items = items.filter(item => (item.rating ?? 0) >= threshold)
   }
 
   const era = Number(prefs.eraBias ?? 0) / 100
@@ -112,7 +124,7 @@ export default defineEventHandler(async (event) => {
   const excluded = profile.excluded
   if (likedIds.length === 0) {
     try {
-      const filtered = applyPrefs((await popular(event)).filter(item => !excluded.has(item.item_id)), prefs)
+      const filtered = applyPrefs((await popular(event)).map(normalizeItem).filter(item => !excluded.has(item.item_id)), prefs)
       // После буста эры score может выйти за 1 — нормализуем, чтобы UI
       // показывал проценты, а не «1136%».
       const max = Math.max(1, ...filtered.map(item => item.score ?? 0))
@@ -121,8 +133,24 @@ export default defineEventHandler(async (event) => {
     } catch { return { items: [], source: 'fallback' as const, reason: 'backend-unavailable' } }
   }
   try {
-    const response = await backend<{ items: MlItem[] }>(event, '/recommend/by-profile', { method: 'POST', body: { liked_item_ids: likedIds, exclude_item_ids: [...excluded], k: Math.min(limit * 4, 50) } })
-    const items = applyPrefs((response.items ?? []).filter(item => !excluded.has(item.item_id)), prefs).slice(0, limit).map(toPublic)
+    const response = await backend<{ items: MlItem[] }>(event, '/recommend/by-profile', { method: 'POST', body: { liked_item_ids: likedIds, exclude_item_ids: [...excluded], k: Math.min(limit * 6, 50) } })
+    // У профильной выдачи нет поля rating: добираем точечным поиском по
+    // названию (локальный бэкенд, параллельно), иначе фильтр по рейтингу
+    // отбросил бы всё. Совпадение проверяем по item_id.
+    const ratingById = new Map((await popular(event).catch(() => [] as MlItem[])).map(item => [item.item_id, item.rating]))
+    const normalized = await Promise.all((response.items ?? []).map(async (item) => {
+      const base = normalizeItem(item)
+      if (base.rating != null) return base
+      const known = ratingById.get(base.item_id)
+      if (known != null) return { ...base, rating: known }
+      const query = encodeURIComponent(base.title.replace(/\s*\(\d{4}\)\s*$/, ''))
+      try {
+        const found = await backend<{ items?: { item_id: number, rating: number }[] }>(event, `/items?query=${query}&limit=1`)
+        const hit = found?.items?.[0]
+        return { ...base, rating: hit?.item_id === base.item_id ? hit.rating : null }
+      } catch { return base }
+    }))
+    const items = applyPrefs(normalized.filter(item => !excluded.has(item.item_id)), prefs).slice(0, limit).map(toPublic)
     return { items, source: 'backend' as const }
   } catch { return { items: [], source: 'fallback' as const, reason: 'backend-unavailable' } }
 })
