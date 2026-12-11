@@ -41,7 +41,18 @@ async function loadRecs(limit = PAGE_SIZE) {
   try {
     const data = await $fetch<{ items: MlItem[], source: string }>('/api/recs', {
       method: 'POST',
-      body: { likedIds: prefs.likedIds, limit }
+      body: {
+        likedIds: prefs.likedIds,
+        limit,
+        prefs: {
+          genres: prefs.genres,
+          moods: prefs.moods,
+          keywords: prefs.keywords,
+          customMood: prefs.customMood,
+          minRating: prefs.minRating,
+          eraBias: prefs.eraBias
+        }
+      }
     })
     items.value = data.items || []
     recReason.value = data.source
@@ -162,6 +173,13 @@ onMounted(() => {
 
 watch(prefs, persist, { deep: true })
 watch(submitted, persist)
+
+function onSubmit() {
+  visibleCount.value = PAGE_SIZE
+  submitted.value = true
+  void loadRecs()
+  persist()
+}
 
 function onShowMore() {
   visibleCount.value += PAGE_SIZE
@@ -398,11 +416,11 @@ function onReset() {
 
           <div class="flex gap-3">
             <UButton
-              label="Удиви меня"
-              icon="i-lucide-dices"
+              label="Подобрать фильмы"
+              icon="i-lucide-sparkles"
               size="lg"
               class="flex-1 justify-center"
-              to="/surprise"
+              @click="onSubmit"
             />
             <UButton
               label="Сбросить"

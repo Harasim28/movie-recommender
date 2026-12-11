@@ -13,6 +13,44 @@ onMounted(async () => {
 })
 
 const posterFailed = ref(false)
+const detailsOpen = ref(false)
+interface ProviderRating { provider: string, label: string, score: number, votes?: number, url?: string }
+interface MetaPart { title: string, year?: number | null, order?: number, tmdbId?: number }
+interface TitleMeta {
+  kind?: 'movie' | 'series'
+  runtimeMin?: number | null
+  seasons?: number | null
+  episodes?: number | null
+  avgEpisodeMin?: number | null
+  collection?: { name: string, parts: MetaPart[] } | null
+}
+const meta = ref<TitleMeta | null>(null)
+const ratings = ref<{ ratings: ProviderRating[], average: { score: number, votes: number } | null } | null>(null)
+const detailsLoading = ref(false)
+
+async function loadDetails() {
+  if (meta.value || detailsLoading.value) return
+  detailsLoading.value = true
+  try {
+    const [m, r] = await Promise.all([
+      $fetch<TitleMeta>(`/api/meta/${encodeURIComponent(props.item.itemId)}`).catch(() => null),
+      $fetch<{ ratings: ProviderRating[], average: { score: number, votes: number } | null }>(`/api/ratings/${encodeURIComponent(props.item.itemId)}`).catch(() => null)
+    ])
+    meta.value = m
+    ratings.value = r
+  } finally {
+    detailsLoading.value = false
+  }
+}
+
+async function openDetails() {
+  detailsOpen.value = true
+  if (user.value) await data.ensure()
+  await loadDetails()
+}
+
+const watchPart = (part: MetaPart) => `https://www.justwatch.com/ru/search?q=${encodeURIComponent(part.year ? `${part.title} (${part.year})` : part.title)}`
+const percent = computed(() => (props.item.score != null && props.item.score <= 1 ? Math.round(props.item.score * 100) : null))
 const genres = computed(() => genreList(props.item.genres))
 const poster = computed(() => props.item.posterUrl || `/api/ml-poster/${props.item.movieLensId}`)
 const watchHref = computed(() => props.item.watchUrl || mlWatchUrl(props.item.title, props.item.year))
@@ -60,8 +98,8 @@ function openWatch() {
         {{ initials }}
       </div>
       <UBadge
-        v-if="item.score"
-        :label="`${Math.round(item.score * 100)}%`"
+        v-if="percent != null"
+        :label="`${percent}%`"
         color="primary"
         variant="solid"
         size="sm"
@@ -126,6 +164,14 @@ function openWatch() {
           @click="markWatched"
         />
         <UButton
+          icon="i-lucide-info"
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          :aria-label="`Подробнее: ${item.title}`"
+          @click="openDetails"
+        />
+        <UButton
           :to="watchHref"
           target="_blank"
           rel="noopener nofollow"
@@ -140,4 +186,121 @@ function openWatch() {
       </div>
     </div>
   </article>
+
+  <UModal v-model:open="detailsOpen">
+    <template #content>
+      <div class="max-h-[80vh] space-y-4 overflow-y-auto p-5">
+        <div>
+          <h2 class="text-xl font-bold">
+            {{ item.title }}
+          </h2>
+          <p class="text-sm text-muted">
+            {{ [item.year, item.rating ? `★ ${item.rating}` : null].filter(Boolean).join(' · ') }}
+          </p>
+        </div>
+
+        <div
+          v-if="detailsLoading"
+          class="flex items-center gap-2 text-sm text-muted"
+        >
+          <UIcon
+            name="i-lucide-loader-circle"
+            class="size-4 animate-spin"
+          />
+          Загружаем оценки и метаданные…
+        </div>
+
+        <template v-else>
+          <div
+            v-if="meta"
+            class="flex flex-wrap gap-1"
+          >
+            <UBadge
+              v-if="meta.kind === 'movie' && meta.runtimeMin"
+              :label="`${meta.runtimeMin} мин`"
+              color="neutral"
+              variant="subtle"
+              size="sm"
+            />
+            <UBadge
+              v-if="meta.kind === 'series' && meta.seasons"
+              :label="`${meta.seasons} сез.`"
+              color="neutral"
+              variant="subtle"
+              size="sm"
+            />
+            <UBadge
+              v-if="meta.kind === 'series' && meta.episodes"
+              :label="`${meta.episodes} сер.`"
+              color="neutral"
+              variant="subtle"
+              size="sm"
+            />
+            <UBadge
+              v-if="meta.kind === 'series' && meta.avgEpisodeMin"
+              :label="`~${Math.round(meta.avgEpisodeMin)} мин/серия`"
+              color="neutral"
+              variant="subtle"
+              size="sm"
+            />
+          </div>
+
+          <div
+            v-if="meta?.collection && meta.collection.parts.length"
+            class="rounded-lg border border-default p-3"
+          >
+            <p class="mb-1 text-xs font-semibold">
+              Порядок просмотра: {{ meta.collection.name }}
+            </p>
+            <ol class="space-y-1">
+              <li
+                v-for="(part, index) in [...meta.collection.parts].sort((a, b) => (a.order ?? 0) - (b.order ?? 0))"
+                :key="`${part.tmdbId}-${index}`"
+                class="flex items-center gap-2 text-sm"
+              >
+                <span class="w-4 text-muted">{{ index + 1 }}.</span>
+                <a
+                  :href="watchPart(part)"
+                  target="_blank"
+                  rel="noopener nofollow"
+                  class="truncate text-primary hover:underline"
+                >{{ part.title }}<span class="text-muted"> ({{ part.year }})</span></a>
+              </li>
+            </ol>
+          </div>
+
+          <div
+            v-if="ratings?.ratings.length"
+            class="rounded-lg border border-default p-3"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <UBadge
+                v-if="ratings.average"
+                :label="`средняя ${ratings.average.score.toFixed(1)}`"
+                color="primary"
+                variant="solid"
+                size="sm"
+              />
+              <a
+                v-for="r in ratings.ratings"
+                :key="r.provider"
+                :href="r.url || '#'"
+                target="_blank"
+                rel="noopener nofollow"
+                class="text-xs text-muted hover:text-primary"
+              >{{ r.label }} {{ r.score.toFixed(1) }}<template v-if="r.votes">
+                ({{ r.votes }})
+              </template></a>
+            </div>
+          </div>
+          <p
+            v-else
+            class="text-xs text-muted"
+          >
+            Оценки для этой карточки пока недоступны.
+          </p>
+        </template>
+      </div>
+    </template>
+  </UModal>
 </template>

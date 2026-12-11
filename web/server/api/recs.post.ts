@@ -2,9 +2,28 @@ import type { H3Event } from 'h3'
 import { requireUser } from '../utils/auth'
 import { explicitIds, profileSignals, toPublic, type MlItem } from '../utils/recommendations'
 
-interface Body { likedIds?: string[], limit?: number, mode?: 'profile' | 'surprise' }
+interface RecPrefs {
+  genres?: string[]
+  moods?: string[]
+  keywords?: string[]
+  customMood?: string
+  minRating?: number
+  eraBias?: number
+}
+interface Body { likedIds?: string[], limit?: number, prefs?: RecPrefs }
 const TIMEOUT = 4000
 let popularCache: { at: number, items: MlItem[] } | undefined
+
+// Настроения витрины не существуют в MovieLens — переводим их в жанры,
+// иначе панель предпочтений на главной ничего не меняет.
+const MOOD_GENRES: Record<string, string[]> = {
+  напряжённое: ['Thriller', 'Horror', 'Mystery'],
+  уютное: ['Comedy', 'Family', 'Animation', 'Romance'],
+  умное: ['Documentary', 'Drama', 'Mystery'],
+  романтичное: ['Romance'],
+  безумное: ['Comedy', 'Action'],
+  приключенческое: ['Adventure', 'Action', 'Fantasy']
+}
 
 async function backend<T>(event: H3Event, path: string, options: Record<string, unknown> = {}) {
   const base = (useRuntimeConfig(event).movieApi as string).replace(/\/+$/, '')
@@ -16,17 +35,62 @@ async function backend<T>(event: H3Event, path: string, options: Record<string, 
     clearTimeout(timer)
   }
 }
+
 async function popular(event: H3Event) {
   if (popularCache && Date.now() - popularCache.at < 60000) return popularCache.items
   const data = await backend<{ items?: { item_id: number, title: string, genres: string, year: number, rating: number, rating_count: number }[] }>(event, '/items?query=&limit=100')
   const rows = Array.isArray(data?.items) ? data.items : []
-  popularCache = { at: Date.now(), items: rows.map(row => ({ item_id: row.item_id, title: row.title, year: row.year ?? null, genres: typeof row.genres === 'string' ? row.genres.split('|').filter(Boolean) : [], score: (row.rating_count ?? 0) * (row.rating ?? 0) })).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)) }
+  const raw = rows.map(row => ({ item_id: row.item_id, title: row.title, year: row.year ?? null, genres: typeof row.genres === 'string' ? row.genres.split('|').filter(Boolean) : [], rating: row.rating ?? null, score: (row.rating_count ?? 0) * (row.rating ?? 0) }))
+  const max = Math.max(1, ...raw.map(item => item.score ?? 0))
+  popularCache = { at: Date.now(), items: raw.map(item => ({ ...item, score: (item.score ?? 0) / max })).sort((a, b) => (b.score ?? 0) - (a.score ?? 0)) }
   return popularCache.items
+}
+
+function applyPrefs(input: MlItem[], prefs?: RecPrefs): MlItem[] {
+  if (!prefs) return input
+  const wanted = new Set<string>()
+  for (const genre of prefs.genres ?? []) wanted.add(genre)
+  for (const mood of [...(prefs.moods ?? []), prefs.customMood ?? '']) {
+    for (const genre of MOOD_GENRES[mood.trim().toLowerCase()] ?? []) wanted.add(genre)
+  }
+
+  let items = input
+  if (wanted.size) {
+    // Фильтр мягкий: если комбинация слишком узкая, лучше показать хоть что-то.
+    const filtered = items.filter(item => item.genres.some(genre => wanted.has(genre)))
+    if (filtered.length >= 3) items = filtered
+  }
+
+  const keywords = (prefs.keywords ?? []).map(word => word.trim().toLowerCase()).filter(Boolean)
+  if (keywords.length) {
+    const filtered = items.filter(item => keywords.some(word => item.title.toLowerCase().includes(word)))
+    if (filtered.length >= 3) items = filtered
+  }
+
+  const minRating = Number(prefs.minRating ?? 0)
+  if (minRating > 0) {
+    // MovieLens-рейтинг пятибалльный, панель — десятибалльная.
+    const threshold = minRating > 5 ? minRating / 2 : minRating
+    const filtered = items.filter(item => (item.rating ?? 0) >= threshold || item.rating == null)
+    if (filtered.length >= 3) items = filtered
+  }
+
+  const era = Number(prefs.eraBias ?? 0) / 100
+  if (era !== 0) {
+    const boosted = items.map((item) => {
+      const yearFactor = Math.max(0, Math.min(1, ((item.year ?? 1990) - 1970) / 55))
+      return { ...item, score: (item.score ?? 0) + era * yearFactor * 0.3 }
+    })
+    items = boosted.sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+  }
+
+  return items
 }
 
 export default defineEventHandler(async (event) => {
   const body = await readBody<Body>(event).catch(() => ({} as Body))
   const limit = Math.min(Math.max(Number(body?.limit) || 9, 1), 50)
+  const prefs = body?.prefs
   let userId: number | null = null
   try {
     userId = requireUser(event)
@@ -37,15 +101,19 @@ export default defineEventHandler(async (event) => {
   const excluded = profile.excluded
   if (likedIds.length === 0) {
     try {
-      const items = (await popular(event)).filter(item => !excluded.has(item.item_id)).slice(0, limit).map(toPublic)
+      const filtered = applyPrefs((await popular(event)).filter(item => !excluded.has(item.item_id)), prefs)
+      // После буста эры score может выйти за 1 — нормализуем, чтобы UI
+      // показывал проценты, а не «1136%».
+      const max = Math.max(1, ...filtered.map(item => item.score ?? 0))
+      const items = filtered.slice(0, limit).map(item => toPublic({ ...item, score: (item.score ?? 0) / max }))
       return { items, source: 'backend' as const, reason: 'popular' }
     } catch { return { items: [], source: 'fallback' as const, reason: 'backend-unavailable' } }
   }
   try {
-    const response = await backend<{ items: MlItem[] }>(event, '/recommend/by-profile', { method: 'POST', body: { liked_item_ids: likedIds, exclude_item_ids: [...excluded], k: Math.min(limit * 2, 50) } })
-    const items = (response.items ?? []).filter(item => !excluded.has(item.item_id)).slice(0, limit).map(toPublic)
+    const response = await backend<{ items: MlItem[] }>(event, '/recommend/by-profile', { method: 'POST', body: { liked_item_ids: likedIds, exclude_item_ids: [...excluded], k: Math.min(limit * 4, 50) } })
+    const items = applyPrefs((response.items ?? []).filter(item => !excluded.has(item.item_id)), prefs).slice(0, limit).map(toPublic)
     return { items, source: 'backend' as const }
   } catch { return { items: [], source: 'fallback' as const, reason: 'backend-unavailable' } }
 })
 
-export { backend, popular }
+export { backend, popular, applyPrefs }

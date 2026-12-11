@@ -73,7 +73,7 @@ useSeoMeta({
     <UFooter>
       <div class="space-y-1">
         <p class="text-sm text-muted">
-          КиноВектор — демо-шаблон на Nuxt + Nuxt UI v4. Анализ предпочтений выполняется на стороне браузера. © {{ new Date().getFullYear() }}
+          КиноВектор — подбор фильмов и сериалов по истории просмотра, библиотеке и оценкам. Профиль хранится на сервере. © {{ new Date().getFullYear() }}
         </p>
         <p class="text-xs text-muted">
           This product uses the TMDB API but is not endorsed or certified by TMDB. Данные Кинопоиска — через Kinopoisk API Unofficial.

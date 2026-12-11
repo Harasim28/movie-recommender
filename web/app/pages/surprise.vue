@@ -69,6 +69,16 @@ async function save(status: 'want' | 'watching') {
   toast.add({ title: status === 'want' ? 'В список «Хочу посмотреть»' : 'Отмечено «Смотрю»', color: 'success' })
 }
 
+// Пропуск — такой же сигнал, как дизлайк: не показывать этот фильм снова.
+async function next() {
+  if (item.value && user.value && !liked.value && !isWatched.value) {
+    await $fetch('/api/feedback', { method: 'POST', body: { itemId: item.value.itemId, signal: 'skip' } })
+      .then(() => { data.feedback.value = { ...data.feedback.value, [item.value!.itemId]: 'skip' } })
+      .catch(() => {})
+  }
+  await roll()
+}
+
 function openWatch() {
   if (user.value && item.value) data.setWatched(item.value.itemId, true).catch(() => {})
 }
@@ -212,7 +222,7 @@ function openWatch() {
         label="Ещё один"
         size="lg"
         :loading="pending"
-        @click="roll"
+        @click="next"
       />
     </div>
   </div>

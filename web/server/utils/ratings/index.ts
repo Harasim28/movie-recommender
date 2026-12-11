@@ -20,8 +20,9 @@ const providers: RatingProvider[] = [{
 const byId = new Map(CATALOG.map(item => [item.id, item]))
 const META_TTL = 30 * 86400000
 
-export async function resolveMeta(itemId: string) {
-  const item = byId.get(itemId)
+export async function resolveMeta(itemId: string, itemOverride?: Title) {
+  // Для ml:<id> карточки MovieLens нет в витринном каталоге — её передаёт эндпоинт.
+  const item = itemOverride ?? byId.get(itemId)
   if (!item) return { item: null, tmdbId: null, reason: 'unknown item' }
   const cached = getDb().prepare('SELECT tmdb_id, json, updated_at FROM meta_cache WHERE item_id=?').get(itemId) as { tmdb_id: number | null, json: string, updated_at: string } | undefined
   if (cached && Date.now() - Date.parse(cached.updated_at) < META_TTL) {
@@ -62,8 +63,8 @@ export async function resolveMeta(itemId: string) {
   return { item, tmdbId, meta, reason: tmdbId ? undefined : 'TMDB match not found' }
 }
 
-export async function getRatings(itemId: string) {
-  const resolved = await resolveMeta(itemId)
+export async function getRatings(itemId: string, itemOverride?: Title) {
+  const resolved = await resolveMeta(itemId, itemOverride)
   if (!resolved.item || !resolved.tmdbId) return { ratings: [], average: null, error: 'unavailable' }
   const ratings = [] as { provider: string, label: string, score: number, votes?: number, url?: string }[]
   for (const provider of providers) {
