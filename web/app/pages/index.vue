@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { MOODS, GENRES, CATALOG } from '~/data/catalog'
-import { recommend, type Prefs, type Match } from '~/utils/recommender'
+import type { Prefs } from '~/utils/recommender'
+import type { MlItem } from '~/utils/ml'
 
 const STORAGE_KEY = 'kinovektor-prefs-v1'
 const route = useRoute()
@@ -26,54 +27,33 @@ const likedProxy = computed({
   set: (v: { label: string, value: string }[]) => { prefs.likedIds = v.map(o => o.value) }
 })
 
-const fullResults = ref<Match[]>(recommend(CATALOG, prefs, CATALOG.length))
+const items = ref<MlItem[]>([])
 const submitted = ref(false)
 const visibleCount = ref(PAGE_SIZE)
+const loading = ref(false)
+const recReason = ref('')
 
-// Бэкенд-рекомендатель (FastAPI) через server/api/recs: если ответил — его порядок
-// весовее локального, тайтлы без пары в MovieLens остаются на локальном скоре.
-const backendRank = ref<Record<string, number>>({})
-const backendSource = ref<'backend' | 'fallback'>('fallback')
-
-function applyBackendOrder(list: Match[]): Match[] {
-  const rank = backendRank.value
-  if (Object.keys(rank).length === 0) return list
-  const weight = (item: Match) => (rank[item.item.id] ?? -1)
-  return [...list].sort((a, b) => weight(b) - weight(a) || b.percent - a.percent)
-}
-
-const results = computed(() => applyBackendOrder(fullResults.value).slice(0, visibleCount.value))
-const hasMore = computed(() => fullResults.value.length > visibleCount.value)
-
-let recsTimer: ReturnType<typeof setTimeout> | undefined
-
-async function refreshBackendRecs() {
-  if (prefs.likedIds.length === 0) {
-    backendRank.value = {}
-    backendSource.value = 'fallback'
-    return
-  }
+// Подбор идёт по полному каталогу MovieLens (9742), а не по витрине 78.
+// likedIds витрины сервер сам превращает в MovieLens id, остальные сигналы
+// (история, библиотека, дизлайки) берёт из сессии.
+async function loadRecs(limit = PAGE_SIZE) {
+  loading.value = true
   try {
-    const data = await $fetch<{ items: { catalogId: string, score: number }[], source: 'backend' | 'fallback' }>(
-      '/api/recs',
-      { method: 'POST', body: { likedIds: prefs.likedIds, limit: 24 } }
-    )
-    backendSource.value = data.source
-    backendRank.value = Object.fromEntries(data.items.map(item => [item.catalogId, item.score]))
+    const data = await $fetch<{ items: MlItem[], source: string }>('/api/recs', {
+      method: 'POST',
+      body: { likedIds: prefs.likedIds, limit }
+    })
+    items.value = data.items || []
+    recReason.value = data.source
   } catch {
-    backendSource.value = 'fallback'
-    backendRank.value = {}
+    recReason.value = 'error'
+  } finally {
+    loading.value = false
   }
 }
 
-watch(
-  () => [prefs.likedIds.slice(), prefs.genres.slice(), prefs.moods.slice(), prefs.minRating] as const,
-  () => {
-    clearTimeout(recsTimer)
-    recsTimer = setTimeout(() => void refreshBackendRecs(), 400)
-  },
-  { deep: true }
-)
+const results = computed(() => items.value.slice(0, visibleCount.value))
+const hasMore = computed(() => items.value.length >= visibleCount.value)
 
 // --- сортировки ---
 type ChipSort = 'popular' | 'alpha'
@@ -106,8 +86,9 @@ const sortedKeywords = computed(() => sortChips(Object.keys(keywordCounts.value)
 // сортировка видимых результатов без пересчёта скоров
 const sortedResults = computed(() => {
   const arr = [...results.value]
-  if (resultSort.value === 'rating') arr.sort((a, b) => b.item.rating - a.item.rating)
-  else if (resultSort.value === 'newest') arr.sort((a, b) => b.item.year - a.item.year)
+  if (resultSort.value === 'rating') arr.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0))
+  else if (resultSort.value === 'newest') arr.sort((a, b) => (b.year ?? 0) - (a.year ?? 0))
+  else arr.sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
   return arr
 })
 
@@ -140,7 +121,6 @@ function persist() {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       v: 1,
       prefs: { ...prefs },
-      results: fullResults.value,
       submitted: submitted.value
     }))
   } catch { /* localStorage недоступен */ }
@@ -153,9 +133,9 @@ onMounted(() => {
   const valid = requested.filter(id => CATALOG.some(title => title.id === id))
   if (valid.length > 0) {
     prefs.likedIds = valid
-    fullResults.value = recommend(CATALOG, prefs, CATALOG.length)
     visibleCount.value = PAGE_SIZE
     submitted.value = true
+    void loadRecs()
     persist()
     return
   }
@@ -163,7 +143,7 @@ onMounted(() => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
-      const saved = JSON.parse(raw) as { prefs?: Partial<Prefs>, results?: Match[], submitted?: boolean }
+      const saved = JSON.parse(raw) as { prefs?: Partial<Prefs>, submitted?: boolean }
       if (saved.prefs) {
         if (Array.isArray(saved.prefs.genres)) prefs.genres = saved.prefs.genres
         if (Array.isArray(saved.prefs.moods)) prefs.moods = saved.prefs.moods
@@ -173,29 +153,19 @@ onMounted(() => {
         if (typeof saved.prefs.eraBias === 'number') prefs.eraBias = saved.prefs.eraBias
         if (typeof saved.prefs.customMood === 'string') prefs.customMood = saved.prefs.customMood
       }
-      if (Array.isArray(saved.results) && saved.results.length) {
-        fullResults.value = saved.results
-        submitted.value = saved.submitted ?? true
-        visibleCount.value = Math.max(PAGE_SIZE, saved.results.length)
-        return
-      }
+      submitted.value = saved.submitted ?? true
     }
   } catch { /* localStorage недоступен */ }
-  fullResults.value = recommend(CATALOG, prefs, CATALOG.length)
+  void loadRecs()
   persist()
 })
 
 watch(prefs, persist, { deep: true })
-watch([fullResults, submitted], persist)
-
-function onSubmit() {
-  fullResults.value = recommend(CATALOG, prefs, CATALOG.length)
-  visibleCount.value = PAGE_SIZE
-  submitted.value = true
-}
+watch(submitted, persist)
 
 function onShowMore() {
-  visibleCount.value = Math.min(visibleCount.value + PAGE_SIZE, fullResults.value.length)
+  visibleCount.value += PAGE_SIZE
+  void loadRecs(visibleCount.value)
 }
 
 function onReset() {
@@ -203,9 +173,9 @@ function onReset() {
     localStorage.removeItem(STORAGE_KEY)
   } catch { /* localStorage недоступен */ }
   Object.assign(prefs, { ...DEFAULT_PREFS, keywords: [] })
-  fullResults.value = recommend(CATALOG, prefs, CATALOG.length)
   visibleCount.value = PAGE_SIZE
   submitted.value = false
+  void loadRecs()
 }
 </script>
 
@@ -471,7 +441,7 @@ function onReset() {
             class="w-44"
           />
           <UBadge
-            label="демо-данные"
+            :label="recReason === 'error' ? 'нет связи с бэкендом' : recReason === 'backend' ? 'полный каталог' : 'популярное'"
             color="neutral"
             variant="subtle"
           />
@@ -479,15 +449,15 @@ function onReset() {
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <MovieCard
+        <MlMovieCard
           v-for="m in sortedResults"
-          :key="m.item.id"
-          :match="m"
+          :key="m.itemId"
+          :item="m"
         />
       </div>
 
       <UButton
-        v-if="hasMore"
+        v-if="hasMore && !loading"
         label="Показать ещё"
         icon="i-lucide-chevron-down"
         color="neutral"
@@ -497,6 +467,21 @@ function onReset() {
         block
         @click="onShowMore"
       />
+      <div
+        v-if="loading"
+        class="mt-6 grid place-items-center py-6"
+      >
+        <UIcon
+          name="i-lucide-loader-circle"
+          class="size-6 animate-spin text-primary"
+        />
+      </div>
+      <p
+        v-if="!loading && !sortedResults.length"
+        class="mt-6 rounded-xl border border-default p-10 text-center text-muted"
+      >
+        Ничего не нашлось — попробуйте изменить фильтры или войти, чтобы подбор учитывал историю.
+      </p>
     </section>
   </div>
 </template>
