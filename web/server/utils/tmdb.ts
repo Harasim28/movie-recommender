@@ -43,6 +43,31 @@ export function tmdbEnabled(): boolean {
   return Boolean(process.env.TMDB_API_KEY)
 }
 
+export async function tmdbApi<T = Record<string, unknown>>(path: string, params: Record<string, string | number> = {}): Promise<T | null> {
+  const key = process.env.TMDB_API_KEY ?? ''
+  if (!key) return null
+  const query = new URLSearchParams({ ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])), api_key: key })
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const raw = await curl(`https://api.themoviedb.org/3${path}?${query}`, 20)
+      const data = JSON.parse(raw) as T
+      return data
+    } catch {
+      if (attempt === 1) return null
+    }
+  }
+  return null
+}
+
+export async function tmdbSearch(title: string, year: number, kind: 'movie' | 'tv'): Promise<Record<string, unknown> | null> {
+  const data = await tmdbApi<{ results?: Record<string, unknown>[] }>(`/search/${kind}`, { query: title, language: 'en-US', include_adult: 'false' })
+  const candidates = data?.results ?? []
+  return candidates
+    .map(candidate => ({ candidate, candidateYear: Number(String(candidate.release_date ?? candidate.first_air_date ?? '').slice(0, 4)) }))
+    .filter(({ candidateYear }) => candidateYear > 0 && Math.abs(candidateYear - year) <= 1)
+    .sort((a, b) => Number(b.candidate.vote_count ?? 0) - Number(a.candidate.vote_count ?? 0))[0]?.candidate ?? candidates[0] ?? null
+}
+
 export async function tmdbMovie(tmdbId: number, language = 'ru-RU'): Promise<TmdbCard | null> {
   const key = process.env.TMDB_API_KEY ?? ''
   if (!key) return null
