@@ -426,7 +426,7 @@ function onReset() {
 
           <div class="flex gap-3">
             <UButton
-              label="Подобрать фильмы"
+              label="Показать подборку"
               icon="i-lucide-sparkles"
               size="lg"
               class="flex-1 justify-center"
