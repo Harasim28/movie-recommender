@@ -56,6 +56,8 @@ async function popular(event: H3Event) {
     ...[0, 3, 4, 4.3].map(rating => `/items?query=&limit=100&min_rating=${rating}`),
     '/items?query=&limit=100&year_from=1990',
     '/items?query=&limit=100&year_from=2000',
+    '/items?query=&limit=100&year_from=2010',
+    '/items?query=&limit=100&year_from=2016',
     '/items?query=&limit=100&year_to=1985'
   ]
   const slices = await Promise.all(paths.map(async (path) => {
@@ -124,7 +126,8 @@ function applyPrefs(input: MlItem[], prefs?: RecPrefs): MlItem[] {
     for (const threshold of [2000, 1994, 1990]) {
       const recent = items.filter(item => (item.year ?? 0) >= threshold)
       if (recent.length >= 3) {
-        items = recent
+        // «Новинки» — действительно самые свежие, а не просто высокооценённые.
+        items = recent.sort((a, b) => ((b.year ?? 0) - (a.year ?? 0)) || ((b.score ?? 0) - (a.score ?? 0)))
         break
       }
     }
@@ -134,7 +137,9 @@ function applyPrefs(input: MlItem[], prefs?: RecPrefs): MlItem[] {
   }
 
   const era = eraRaw / 100
-  if (era !== 0) {
+  // На крайних положениях эпоха уже отфильтрована и отсортирована по году —
+  // повторный сдвиг по скору вернул бы 2000-е наверх.
+  if (era !== 0 && Math.abs(eraRaw) < 50) {
     const boosted = items.map((item) => {
       const yearFactor = Math.max(0, Math.min(1, ((item.year ?? 1990) - 1970) / 55))
       return { ...item, score: (item.score ?? 0) + era * yearFactor * 0.3 }

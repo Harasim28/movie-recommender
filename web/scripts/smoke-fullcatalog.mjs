@@ -39,6 +39,11 @@ try {
   const coconut = await check('profile recs coconut', '/api/recs', { method: 'POST', body: JSON.stringify({ likedIds: ['coconut'], limit: 9, prefs: { genres: ['фантастика', 'триллер'], moods: ['умное'], keywords: [], customMood: '', minRating: 7, eraBias: 40 } }) })
   if (coconut.items.length < 3) throw new Error(`coconut: пустая выдача (${coconut.items.length})`)
 
+  // 42 витринных тайтла не имеют соответствия в MovieLens — библиотека
+  // должна показывать их название, а не технический слаг.
+  const batch = await check('items-batch catalog slug', '/api/items-batch?ids=breaking-bad,cat:matrix')
+  if (!batch.items?.[0]?.title || !batch.items?.[0]?.posterUrl) throw new Error('items-batch: витринный id без названия/постера')
+
   const surprise = await check('surprise', '/api/surprise', { method: 'POST' })
   if (!surprise.item?.movieLensId) throw new Error('surprise: пустой item')
 

@@ -9,12 +9,15 @@ export default defineEventHandler(async (event) => {
   if (!ids.length) return { items: [] }
 
   const base = (useRuntimeConfig(event).movieApi as string).replace(/\/+$/, '')
-  const catalog = new Map(CATALOG.map(item => [`cat:${item.id}`, item]))
+  // Ключи витрины бывают двумя видами: cat:matrix и голый matrix
+  // (в т.ч. для 42 тайтлов без соответствия в MovieLens — сериалы и др.).
+  const catalog = new Map(CATALOG.map(item => [item.id, item]))
+  const lookup = (id: string) => catalog.get(id) ?? (id.startsWith('cat:') ? catalog.get(id.slice(4)) : undefined)
 
   const items = await Promise.all(ids.map(async (id) => {
-    if (id.startsWith('cat:')) {
-      const found = catalog.get(id)
-      return found ? { itemId: id, title: found.title, year: found.year, genres: found.genres, posterUrl: `/api/poster?id=${encodeURIComponent(found.id)}` } : null
+    const found = lookup(id)
+    if (found) {
+      return { itemId: id, title: found.title, year: found.year, genres: found.genres, posterUrl: `/api/poster?id=${encodeURIComponent(found.id)}` }
     }
     const movieLensId = Number(id.startsWith('ml:') ? id.slice(3) : id)
     if (!Number.isInteger(movieLensId) || movieLensId <= 0) return null
