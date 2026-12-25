@@ -17,8 +17,12 @@ onMounted(async () => {
 async function submit() {
   if (pending.value) return
   const name = username.value.trim()
-  if (name.length < 3) {
-    toast.add({ title: 'Логин слишком короткий', description: 'Минимум 3 символа.', color: 'warning' })
+  if (!/^[a-zA-Z0-9_-]{3,32}$/.test(name)) {
+    toast.add({
+      title: 'Недопустимый логин',
+      description: 'Латинские буквы, цифры, дефис и подчёркивание, от 3 до 32 символов.',
+      color: 'warning'
+    })
     return
   }
   if (password.value.length < 6) {
@@ -33,9 +37,16 @@ async function submit() {
     await navigateTo(typeof route.query.redirect === 'string' ? route.query.redirect : '/profile')
   } catch (error: unknown) {
     const status = (error as { statusCode?: number })?.statusCode
+    const serverText = (error as { data?: { error?: string } })?.data?.error
     toast.add({
       title: status === 409 ? 'Логин занят' : status === 401 ? 'Неверный логин или пароль' : 'Ошибка входа',
-      description: status === 409 ? 'Выберите другой логин.' : 'Проверьте данные и попробуйте снова.',
+      description: status === 409
+        ? 'Выберите другой логин.'
+        : serverText === 'Invalid username'
+          ? 'Логин: латиница, цифры, дефис и подчёркивание, от 3 до 32 символов.'
+          : serverText === 'Invalid password'
+            ? 'Пароль не короче 6 символов.'
+            : 'Проверьте данные и попробуйте снова.',
       color: 'error'
     })
   } finally {
