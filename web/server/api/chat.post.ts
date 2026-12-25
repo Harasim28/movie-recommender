@@ -297,23 +297,42 @@ export default defineEventHandler(async (event) => {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), MODEL_TIMEOUT_MS)
 
+  // Ollama Cloud изредка рвёт соединение (в том числе через прокси из окружения).
+  // Один повтор лечит это без участия пользователя; таймаут и явные 4xx не повторяем.
+  async function requestModel() {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        return await $fetch<{ message: OllamaMessage }>(`${chatBase}/api/chat`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${apiKey}` },
+          body: {
+            model,
+            messages,
+            tools: TOOLS,
+            stream: false,
+            // thinking у v4.1-flash включается отдельным флагом; нам он не нужен — только задержка.
+            think: false,
+            options: { temperature: 0.5, num_predict: 800 }
+          },
+          signal: controller.signal
+        })
+      } catch (error) {
+        const status = (error as { statusCode?: number })?.statusCode
+        const network = !status && !controller.signal.aborted
+        if (attempt === 0 && network) {
+          await new Promise(resolve => setTimeout(resolve, 400))
+          continue
+        }
+        throw error
+      }
+    }
+    throw new Error('модель не ответила после повтора')
+  }
+
   try {
     let raw = ''
     for (let step = 0; step < MAX_TOOL_STEPS; step += 1) {
-      const response = await $fetch<{ message: OllamaMessage }>(`${chatBase}/api/chat`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${apiKey}` },
-        body: {
-          model,
-          messages,
-          tools: TOOLS,
-          stream: false,
-          // thinking у v4.1-flash включается отдельным флагом; нам он не нужен — только задержка.
-          think: false,
-          options: { temperature: 0.5, num_predict: 800 }
-        },
-        signal: controller.signal
-      })
+      const response = await requestModel()
 
       const reply = response.message ?? { role: 'assistant', content: '' }
       if (Array.isArray(reply.tool_calls) && reply.tool_calls.length > 0) {
@@ -374,6 +393,7 @@ export default defineEventHandler(async (event) => {
       note: typeof parsed.note === 'string' ? parsed.note : ''
     }
   } catch (error) {
+    console.error('[chat] ошибка модели:', (error as { message?: string })?.message, '| cause:', (error as { cause?: { code?: string, message?: string } })?.cause?.code, (error as { cause?: { message?: string } })?.cause?.message)
     const aborted = error instanceof Error && error.name === 'AbortError'
     return {
       phase: 'error',

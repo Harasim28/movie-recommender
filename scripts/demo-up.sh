@@ -14,6 +14,8 @@ cd "$ROOT"
 API_PORT="${API_PORT:-8000}"
 WEB_PORT="${WEB_PORT:-3000}"
 export KINOVECTOR_MODE="${KINOVECTOR_MODE:-local}"
+# Ollama Cloud напрямую: прокси из окружения (xray) рвёт часть запросов
+export NO_PROXY="${NO_PROXY:+$NO_PROXY,}localhost,127.0.0.1,::1,ollama.com"
 export PORT="$WEB_PORT"   # Nuxt dev читает PORT оттуда же
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
