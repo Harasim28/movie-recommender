@@ -30,15 +30,15 @@ export async function resolveMeta(itemId: string, itemOverride?: Title) {
   const ttl = cached?.tmdb_id ? META_TTL : 3600000
   if (cached && Date.now() - Date.parse(cached.updated_at) < ttl) {
     const cachedMeta = JSON.parse(cached.json) as Record<string, unknown>
-    const complete = cachedMeta.tmdbId === cached.tmdb_id && (item.type === 'сериал' ? Number(cachedMeta.avgEpisodeMin) > 0 : !cachedMeta.collection || (cachedMeta.collection as { parts?: unknown[] }).parts?.length !== 0)
+    const complete = cachedMeta.tmdbId === cached.tmdb_id && typeof cachedMeta.overview === 'string' && (item.type === 'сериал' ? Number(cachedMeta.avgEpisodeMin) > 0 : !cachedMeta.collection || (cachedMeta.collection as { parts?: unknown[] }).parts?.length !== 0)
     if (complete && cached.tmdb_id) return { item, tmdbId: cached.tmdb_id, meta: cachedMeta }
   }
   const found = cached?.tmdb_id ? { id: cached.tmdb_id } : (TMDB_OVERRIDES[itemId] ? { id: TMDB_OVERRIDES[itemId] } : await tmdbSearch(item.enTitle ?? item.title, item.year, item.type === 'сериал' ? 'tv' : 'movie'))
   const tmdbId = typeof found?.id === 'number' ? found.id : null
-  let meta: Record<string, unknown> = { itemId, tmdbId, kind: item.type === 'сериал' ? 'series' : 'movie', runtimeMin: null, seasons: null, episodes: null, avgEpisodeMin: null, collection: null }
+  let meta: Record<string, unknown> = { itemId, tmdbId, kind: item.type === 'сериал' ? 'series' : 'movie', overview: '', runtimeMin: null, seasons: null, episodes: null, avgEpisodeMin: null, collection: null }
   if (tmdbId) {
     const isSeries = item.type === 'сериал'
-    const detail = await tmdbApi<Record<string, unknown>>(`/${isSeries ? 'tv' : 'movie'}/${tmdbId}`, { language: 'en-US' })
+    const detail = await tmdbApi<Record<string, unknown>>(`/${isSeries ? 'tv' : 'movie'}/${tmdbId}`, { language: 'ru-RU' })
     if (detail) {
       let avgEpisodeMin: number | null = Array.isArray(detail.episode_run_time) && detail.episode_run_time.length ? (detail.episode_run_time as number[]).reduce((a, b) => a + b, 0) / detail.episode_run_time.length : null
       if (isSeries && !avgEpisodeMin && Number(detail.number_of_seasons) > 0) {
@@ -49,10 +49,10 @@ export async function resolveMeta(itemId: string, itemOverride?: Title) {
         }
         if (runtimes.length) avgEpisodeMin = runtimes.reduce((a, b) => a + b, 0) / runtimes.length
       }
-      meta = { ...meta, runtimeMin: isSeries ? null : detail.runtime ?? null, seasons: isSeries ? detail.number_of_seasons ?? null : null, episodes: isSeries ? detail.number_of_episodes ?? null : null, avgEpisodeMin }
+      meta = { ...meta, overview: typeof detail.overview === 'string' ? detail.overview : '', runtimeMin: isSeries ? null : detail.runtime ?? null, seasons: isSeries ? detail.number_of_seasons ?? null : null, episodes: isSeries ? detail.number_of_episodes ?? null : null, avgEpisodeMin }
       if (!isSeries && detail.belongs_to_collection && typeof detail.belongs_to_collection === 'object') {
         const collectionId = (detail.belongs_to_collection as { id?: number }).id
-        const collection = collectionId ? await tmdbApi<{ name?: string, parts?: Record<string, unknown>[] }>(`/collection/${collectionId}`, { language: 'en-US' }) : null
+        const collection = collectionId ? await tmdbApi<{ name?: string, parts?: Record<string, unknown>[] }>(`/collection/${collectionId}`, { language: 'ru-RU' }) : null
         const parts = (collection?.parts ?? []).sort((a, b) => String(a.release_date ?? '').localeCompare(String(b.release_date ?? ''))).map((part, index) => {
           const partId = Number(part.id)
           const linked = [...byId.values()].find(candidate => candidate.id !== itemId && candidate.title === part.title)

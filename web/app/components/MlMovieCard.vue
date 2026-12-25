@@ -13,11 +13,13 @@ onMounted(async () => {
 })
 
 const posterFailed = ref(false)
+const modalPosterFailed = ref(false)
 const detailsOpen = ref(false)
 interface ProviderRating { provider: string, label: string, score: number, votes?: number, url?: string }
 interface MetaPart { title: string, year?: number | null, order?: number, tmdbId?: number }
 interface TitleMeta {
   kind?: 'movie' | 'series'
+  overview?: string
   runtimeMin?: number | null
   seasons?: number | null
   episodes?: number | null
@@ -45,6 +47,7 @@ async function loadDetails() {
 
 async function openDetails() {
   detailsOpen.value = true
+  modalPosterFailed.value = false
   if (user.value) await data.ensure()
   await loadDetails()
 }
@@ -194,64 +197,161 @@ function openWatch() {
     </div>
   </article>
 
-  <UModal v-model:open="detailsOpen">
+  <UModal
+    v-model:open="detailsOpen"
+    :ui="{ content: 'max-w-3xl' }"
+  >
     <template #content>
-      <div class="max-h-[80vh] space-y-4 overflow-y-auto p-5">
-        <div>
-          <h2 class="text-xl font-bold">
-            {{ item.title }}
-          </h2>
-          <p class="text-sm text-muted">
-            {{ [item.year, item.rating ? `★ ${item.rating}` : null].filter(Boolean).join(' · ') }}
-          </p>
-        </div>
-
-        <div
-          v-if="detailsLoading"
-          class="flex items-center gap-2 text-sm text-muted"
-        >
-          <UIcon
-            name="i-lucide-loader-circle"
-            class="size-4 animate-spin"
-          />
-          Загружаем оценки и метаданные…
-        </div>
-
-        <template v-else>
-          <div
-            v-if="meta"
-            class="flex flex-wrap gap-1"
-          >
+      <div class="max-h-[85vh] overflow-y-auto">
+        <div class="flex flex-col gap-4 p-5 sm:flex-row">
+          <div class="relative mx-auto aspect-2/3 w-40 shrink-0 overflow-hidden rounded-lg bg-neutral-800 sm:mx-0">
+            <img
+              v-if="!modalPosterFailed"
+              :src="poster"
+              :alt="item.title"
+              class="absolute inset-0 size-full object-cover"
+              @error="modalPosterFailed = true"
+            >
+            <div
+              v-else
+              class="absolute inset-0 grid place-items-center text-4xl font-black text-white/70"
+            >
+              {{ initials }}
+            </div>
             <UBadge
-              v-if="meta.kind === 'movie' && meta.runtimeMin"
-              :label="`${meta.runtimeMin} мин`"
-              color="neutral"
-              variant="subtle"
+              v-if="percent != null"
+              :label="`${percent}%`"
+              color="primary"
+              variant="solid"
               size="sm"
-            />
-            <UBadge
-              v-if="meta.kind === 'series' && meta.seasons"
-              :label="`${meta.seasons} сез.`"
-              color="neutral"
-              variant="subtle"
-              size="sm"
-            />
-            <UBadge
-              v-if="meta.kind === 'series' && meta.episodes"
-              :label="`${meta.episodes} сер.`"
-              color="neutral"
-              variant="subtle"
-              size="sm"
-            />
-            <UBadge
-              v-if="meta.kind === 'series' && meta.avgEpisodeMin"
-              :label="`~${Math.round(meta.avgEpisodeMin)} мин/серия`"
-              color="neutral"
-              variant="subtle"
-              size="sm"
+              class="absolute left-2 top-2 font-bold"
             />
           </div>
 
+          <div class="min-w-0 flex-1 space-y-3">
+            <div>
+              <h2 class="text-xl font-bold leading-tight">
+                {{ item.title }}
+              </h2>
+              <p class="text-sm text-muted">
+                {{ [item.year, item.rating ? `★ ${item.rating.toFixed(1)}` : null].filter(Boolean).join(' · ') }}
+              </p>
+            </div>
+
+            <div
+              v-if="genres.length"
+              class="flex flex-wrap gap-1"
+            >
+              <span
+                v-for="genre in genres"
+                :key="genre"
+                class="rounded-full bg-default px-2 py-0.5 text-[11px] text-muted"
+              >{{ genre }}</span>
+            </div>
+
+            <div
+              v-if="meta"
+              class="flex flex-wrap gap-1"
+            >
+              <UBadge
+                v-if="meta.kind === 'movie' && meta.runtimeMin"
+                :label="`${meta.runtimeMin} мин`"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+              />
+              <UBadge
+                v-if="meta.kind === 'series' && meta.seasons"
+                :label="`${meta.seasons} сез.`"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+              />
+              <UBadge
+                v-if="meta.kind === 'series' && meta.episodes"
+                :label="`${meta.episodes} сер.`"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+              />
+              <UBadge
+                v-if="meta.kind === 'series' && meta.avgEpisodeMin"
+                :label="`~${Math.round(meta.avgEpisodeMin)} мин/серия`"
+                color="neutral"
+                variant="subtle"
+                size="sm"
+              />
+            </div>
+
+            <div
+              v-if="detailsLoading"
+              class="flex items-center gap-2 text-sm text-muted"
+            >
+              <UIcon
+                name="i-lucide-loader-circle"
+                class="size-4 animate-spin"
+              />
+              Загружаем описание и оценки…
+            </div>
+
+            <template v-else>
+              <p
+                v-if="meta?.overview"
+                class="text-sm leading-relaxed text-default"
+              >
+                {{ meta.overview }}
+              </p>
+              <p
+                v-else
+                class="text-sm text-muted"
+              >
+                Описание для этого фильма пока недоступно.
+              </p>
+
+              <div class="flex flex-wrap items-center gap-2 pt-1">
+                <UButton
+                  :to="watchHref"
+                  target="_blank"
+                  rel="noopener nofollow"
+                  icon="i-lucide-external-link"
+                  label="Смотреть"
+                  color="primary"
+                  size="sm"
+                  @click="openWatch"
+                />
+                <UButton
+                  icon="i-lucide-heart"
+                  :color="liked ? 'error' : 'neutral'"
+                  :variant="liked ? 'solid' : 'soft'"
+                  size="sm"
+                  :aria-label="`Нравится: ${item.title}`"
+                  @click="react('like')"
+                />
+                <UButton
+                  icon="i-lucide-thumbs-down"
+                  :color="disliked ? 'warning' : 'neutral'"
+                  :variant="disliked ? 'solid' : 'soft'"
+                  size="sm"
+                  :aria-label="`Не нравится: ${item.title}`"
+                  @click="react('dislike')"
+                />
+                <UButton
+                  :icon="isWatched ? 'i-lucide-check-check' : 'i-lucide-check'"
+                  :label="isWatched ? 'просмотрено' : 'отметить'"
+                  :color="isWatched ? 'success' : 'neutral'"
+                  :variant="isWatched ? 'solid' : 'soft'"
+                  size="sm"
+                  @click="markWatched"
+                />
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <div
+          v-if="!detailsLoading"
+          class="space-y-4 px-5 pb-5"
+        >
           <div
             v-if="meta?.collection && meta.collection.parts.length"
             class="rounded-lg border border-default p-3"
@@ -306,7 +406,7 @@ function openWatch() {
           >
             Оценки для этой карточки пока недоступны.
           </p>
-        </template>
+        </div>
       </div>
     </template>
   </UModal>
