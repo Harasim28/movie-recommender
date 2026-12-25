@@ -16,3 +16,6 @@ data/*.db
 # SQLite runtime
 data/*.db-shm
 data/*.db-wal
+
+# 1500 постеров витрины: генерируются scripts/repair_posters.py + harvest_catalog.py
+web/public/posters/tm-*.jpg
