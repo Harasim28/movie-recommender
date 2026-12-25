@@ -176,7 +176,7 @@ def main() -> None:
         parts = [
             "  { id: '%s'" % item_id,
             "title: '%s'" % title,
-            "enTitle: '%s'" % r['originalTitle'],
+            f"enTitle: {js_str(r['originalTitle'])}",
             "type: 'фильм'",
             'year: %d' % int(r['year'] or 0),
             'genres: [%s]' % ', '.join(js_str(g) for g in genres),
