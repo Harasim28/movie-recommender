@@ -56,7 +56,7 @@ const library = [
   ['inception', 'watched', 21],
   ['dark-knight', 'watched', 14],
   ['lotr-return', 'watching', 6],
-  ['dune', 'want', 4],
+  ['dune-2021', 'want', 4],
   ['arrival', 'want', 3],
   ['the-boys', 'want', 2]
 ]
@@ -68,8 +68,8 @@ const watched = [
 ]
 
 // Сигналы: лайки двигают витрину, пара дизлайков отсекает лишнее
-const liked = ['interstellar', 'matrix', 'inception', 'arrival', 'dune']
-const disliked = ['twilight-saga', 'fifty-shades']
+const liked = ['interstellar', 'matrix', 'inception', 'arrival', 'dune-2021']
+const disliked = ['psycho', 'back-future']
 
 const prefs = {
   genres: ['фантастика', 'драма', 'триллер'],
