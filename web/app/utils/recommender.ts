@@ -30,7 +30,7 @@ export const WEIGHTS = {
   rating: 10 // рейтинг-приоритет
 }
 
-const norm = (v: number, max: number) => Math.max(0, Math.min(1, v / max))
+const norm = (v: number, max: number) => (max > 0 ? Math.max(0, Math.min(1, v / max)) : 0)
 
 function likedPool(catalog: Title[], likedIds: string[]): Title[] {
   return likedIds
@@ -60,7 +60,8 @@ function likedScore(item: Title, pool: Title[]): number {
 
 // позиция тайтла на оси «классика…новинки», сравнивается с bias пользователя
 function eraScore(item: Title, eraBias: number): number {
-  const yearPos = ((item.year - 1960) / (2024 - 1960)) * 200 - 100 // -100..100
+  const year = Number.isFinite(item.year) && item.year > 1900 ? item.year : 2000
+  const yearPos = ((year - 1960) / (2024 - 1960)) * 200 - 100 // -100..100
   return Math.max(0, 1 - Math.abs(eraBias - yearPos) / 100)
 }
 

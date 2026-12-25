@@ -35,7 +35,7 @@ export function profileSignals(userId: number) {
 }
 
 export function toPublic(item: MlItem): PublicItem {
-  return { itemId: `ml:${item.item_id}`, movieLensId: item.item_id, title: item.title, year: item.year, genres: item.genres ?? [], score: Number(item.score ?? 0), rating: item.rating ?? null, posterUrl: `/api/ml-poster/${item.item_id}`, watchUrl: `https://www.justwatch.com/us/search?q=${encodeURIComponent(item.title)}` }
+  return { itemId: `ml:${item.item_id}`, movieLensId: item.item_id, title: item.title, year: item.year, genres: item.genres ?? [], score: Number(item.score ?? 0), rating: item.rating ?? null, posterUrl: `/api/ml-poster/${item.item_id}`, watchUrl: `https://www.justwatch.com/ru/search?q=${encodeURIComponent(item.title)}` }
 }
 export function explicitIds(ids: unknown): number[] {
   if (!Array.isArray(ids)) return []

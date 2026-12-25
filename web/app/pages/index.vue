@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { MOODS, GENRES, CATALOG } from '~/data/catalog'
-import type { Prefs } from '~/utils/recommender'
-import type { MlItem } from '~/utils/ml'
+import { recommend, type Prefs } from '~/utils/recommender'
 
 const STORAGE_KEY = 'kinovektor-prefs-v1'
 const route = useRoute()
@@ -27,46 +26,17 @@ const likedProxy = computed({
   set: (v: { label: string, value: string }[]) => { prefs.likedIds = v.map(o => o.value) }
 })
 
-const items = ref<MlItem[]>([])
 const submitted = ref(false)
 const visibleCount = ref(PAGE_SIZE)
 const loading = ref(false)
-const recReason = ref('')
+const recReason = ref('catalog')
 const recRelaxed = ref<string | null>(null)
 
-// Подбор идёт по полному каталогу MovieLens (9742), а не по витрине 78.
-// likedIds витрины сервер сам превращает в MovieLens id, остальные сигналы
-// (история, библиотека, дизлайки) берёт из сессии.
-async function loadRecs(limit = PAGE_SIZE) {
-  loading.value = true
-  try {
-    const data = await $fetch<{ items: MlItem[], source: string }>('/api/recs', {
-      method: 'POST',
-      body: {
-        likedIds: prefs.likedIds,
-        limit,
-        prefs: {
-          genres: prefs.genres,
-          moods: prefs.moods,
-          keywords: prefs.keywords,
-          customMood: prefs.customMood,
-          minRating: prefs.minRating,
-          eraBias: prefs.eraBias
-        }
-      }
-    })
-    items.value = data.items || []
-    recReason.value = data.source
-    recRelaxed.value = (data as { relaxed?: string | null }).relaxed ?? null
-  } catch {
-    recReason.value = 'error'
-  } finally {
-    loading.value = false
-  }
-}
-
-const results = computed(() => items.value.slice(0, visibleCount.value))
-const hasMore = computed(() => items.value.length >= visibleCount.value)
+// Витрина: подбор считает клиентский движок ~/utils/recommender по CATALOG (1537 тайтлов).
+// Берём на один тайтл больше предела, чтобы честно знать, есть ли «Показать ещё».
+const matches = computed(() => recommend(CATALOG, prefs, visibleCount.value + PAGE_SIZE))
+const results = computed(() => matches.value.slice(0, visibleCount.value))
+const hasMore = computed(() => matches.value.length > visibleCount.value)
 
 // --- сортировки ---
 type ChipSort = 'popular' | 'alpha'
@@ -99,9 +69,9 @@ const sortedKeywords = computed(() => sortChips(Object.keys(keywordCounts.value)
 // сортировка видимых результатов без пересчёта скоров
 const sortedResults = computed(() => {
   const arr = [...results.value]
-  if (resultSort.value === 'rating') arr.sort((a, b) => (b.rating ?? 0) - (a.rating ?? 0))
-  else if (resultSort.value === 'newest') arr.sort((a, b) => (b.year ?? 0) - (a.year ?? 0))
-  else arr.sort((a, b) => (b.score ?? 0) - (a.score ?? 0))
+  if (resultSort.value === 'rating') arr.sort((a, b) => b.item.rating - a.item.rating)
+  else if (resultSort.value === 'newest') arr.sort((a, b) => b.item.year - a.item.year)
+  else arr.sort((a, b) => b.percent - a.percent || b.item.rating - a.item.rating)
   return arr
 })
 
@@ -148,7 +118,6 @@ onMounted(() => {
     prefs.likedIds = valid
     visibleCount.value = PAGE_SIZE
     submitted.value = true
-    void loadRecs()
     persist()
     return
   }
@@ -169,33 +138,21 @@ onMounted(() => {
       submitted.value = saved.submitted ?? true
     }
   } catch { /* localStorage недоступен */ }
-  void loadRecs()
   persist()
 })
 
 watch(prefs, persist, { deep: true })
 watch(submitted, persist)
 
-// Фильтры должны влиять сразу: перезапрашиваем выдачу после паузы,
-// чтобы быстрые клики по чипам не порождали запрос на каждый клик.
-let recsTimer: ReturnType<typeof setTimeout> | undefined
-watch(prefs, () => {
-  if (!submitted.value && !items.value.length) return
-  clearTimeout(recsTimer)
-  recsTimer = setTimeout(() => void loadRecs(), 500)
-}, { deep: true })
-onBeforeUnmount(() => clearTimeout(recsTimer))
-
+// Витрина считается на клиенте: правки фильтров сразу меняют выдачу, ждать сервер не нужно.
 function onSubmit() {
   visibleCount.value = PAGE_SIZE
   submitted.value = true
-  void loadRecs()
   persist()
 }
 
 function onShowMore() {
   visibleCount.value += PAGE_SIZE
-  void loadRecs(visibleCount.value)
 }
 
 function onReset() {
@@ -205,7 +162,6 @@ function onReset() {
   Object.assign(prefs, { ...DEFAULT_PREFS, keywords: [] })
   visibleCount.value = PAGE_SIZE
   submitted.value = false
-  void loadRecs()
 }
 </script>
 
@@ -471,7 +427,7 @@ function onReset() {
             class="w-44"
           />
           <UBadge
-            :label="recReason === 'error' ? 'нет связи с бэкендом' : recReason === 'backend' ? 'полный каталог' : 'популярное'"
+            :label="`витрина · ${CATALOG.length} тайтлов`"
             color="neutral"
             variant="subtle"
           />
@@ -485,10 +441,10 @@ function onReset() {
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-        <MlMovieCard
+        <MovieCard
           v-for="m in sortedResults"
-          :key="m.itemId"
-          :item="m"
+          :key="m.item.id"
+          :match="m"
         />
       </div>
 
