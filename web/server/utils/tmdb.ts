@@ -39,13 +39,16 @@ async function curl(url: string, timeoutSeconds: number, extra: string[] = []): 
   return stdout
 }
 
+// Демо-режим без сети: TMDB выключен полностью, карточки живут на локальном каталоге.
+const LOCAL_MODE = process.env.KINOVECTOR_MODE === 'local'
+
 export function tmdbEnabled(): boolean {
-  return Boolean(process.env.TMDB_API_KEY)
+  return !LOCAL_MODE && Boolean(process.env.TMDB_API_KEY)
 }
 
 export async function tmdbApi<T = Record<string, unknown>>(path: string, params: Record<string, string | number> = {}): Promise<T | null> {
   const key = process.env.TMDB_API_KEY ?? ''
-  if (!key) return null
+  if (LOCAL_MODE || !key) return null
   const query = new URLSearchParams({ ...Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v)])), api_key: key })
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -70,7 +73,7 @@ export async function tmdbSearch(title: string, year: number, kind: 'movie' | 't
 
 export async function tmdbMovie(tmdbId: number, language = 'ru-RU'): Promise<TmdbCard | null> {
   const key = process.env.TMDB_API_KEY ?? ''
-  if (!key) return null
+  if (LOCAL_MODE || !key) return null
 
   const file = join(CACHE_ROOT, 'movies', `${tmdbId}-${language}.json`)
   if (existsSync(file)) {

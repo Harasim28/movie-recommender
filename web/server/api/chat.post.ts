@@ -33,7 +33,9 @@ interface BackendItem {
 }
 
 const MAX_TOOL_STEPS = 4
-const MODEL_TIMEOUT_MS = 30000
+// В демо-режиме модель не держит зал дольше 8 секунд: сетка витрины работает и без неё.
+const LOCAL_MODE = process.env.KINOVECTOR_MODE === 'local'
+const MODEL_TIMEOUT_MS = LOCAL_MODE ? 8000 : 30000
 const HISTORY_LIMIT = 8
 
 function catalogLine(item: Title): string {
@@ -375,7 +377,9 @@ export default defineEventHandler(async (event) => {
     const aborted = error instanceof Error && error.name === 'AbortError'
     return {
       phase: 'error',
-      text: aborted ? 'Модель не ответила за 30 секунд. Попробуйте ещё раз.' : 'Модель недоступна. Проверьте ключ и баланс Ollama Cloud.'
+      text: aborted
+        ? `Модель не ответила за ${Math.round(MODEL_TIMEOUT_MS / 1000)} секунд. Подбор по витрине работает и без модели — откройте вкладку «Подбор».`
+        : 'Модель недоступна. Проверьте ключ и баланс Ollama Cloud. Подбор по витрине работает без модели.'
     }
   } finally {
     clearTimeout(timer)
